@@ -1,0 +1,3 @@
+# MEMORY
+
+- **THE ONLY BOTTLENECK IS THE HUMAN ATTENTION GATE** (2026-11-21) — mirror line of the PIN rule.

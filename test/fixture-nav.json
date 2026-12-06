@@ -1,0 +1,360 @@
+{
+ "version": 1,
+ "builtAt": 0,
+ "root": "test/fixture-vault",
+ "signature": "f263ca6cba8887c63188529867f90a7dcf769c11",
+ "sources": 6,
+ "unreadable": [],
+ "nodes": [
+  {
+   "id": "cn-38a83adc63",
+   "title": "Ship Pipeline",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "ship pipeline"
+    ],
+    "zh": []
+   },
+   "takeaway": "- **LEGISLATOR, NOT INSPECTOR** — the pipeline writes rules. See [[PIN]].",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/Ship Pipeline.md",
+    "line": 1,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/Ship Pipeline.md",
+     "line": 1,
+     "tier": "canon"
+    },
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/Ship Pipeline.md",
+     "line": 1,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-3c5b492776",
+   "title": "Gate",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "gate"
+    ],
+    "zh": [
+     "停咗嗰個機"
+    ]
+   },
+   "takeaway": "A gate is a state at done. Back to [[PIN]].",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/human-gates.md",
+    "line": 3,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/human-gates.md",
+     "line": 3,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-7cfa7c6a85",
+   "title": "System health is a gate too",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "system health is a gate too"
+    ],
+    "zh": [
+     "停咗嗰個機"
+    ]
+   },
+   "takeaway": "a stalled monitor is a closed gate.",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+    "line": 5,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+     "line": 5,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-81c5d49be9",
+   "title": "MEMORY",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "memory"
+    ],
+    "zh": []
+   },
+   "takeaway": "- **THE ONLY BOTTLENECK IS THE HUMAN ATTENTION GATE** (2026-11-21) — mirror line of the PIN rule.",
+   "primary": {
+    "file": "Dawn Knowledge Base/memory/MEMORY.md",
+    "line": 1,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/memory/MEMORY.md",
+     "line": 1,
+     "tier": "canon"
+    },
+    {
+     "file": "Dawn Knowledge Base/memory/MEMORY.md",
+     "line": 1,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-831c1eb9ba",
+   "title": "LEGISLATOR, NOT INSPECTOR",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "legislator not inspector"
+    ],
+    "zh": []
+   },
+   "takeaway": "the pipeline writes rules. See [[PIN]].",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/Ship Pipeline.md",
+    "line": 3,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/Ship Pipeline.md",
+     "line": 3,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-ac55925a66",
+   "title": "human-gates",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "human gates"
+    ],
+    "zh": []
+   },
+   "takeaway": "",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/human-gates.md",
+    "line": 1,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/human-gates.md",
+     "line": 1,
+     "tier": "canon"
+    },
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/human-gates.md",
+     "line": 1,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-b35063ff50",
+   "title": "Deploy gate = all tests green",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "all tests green",
+     "deploy gate"
+    ],
+    "zh": [
+     "停咗嗰個機"
+    ]
+   },
+   "takeaway": "no flake exemptions.",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+    "line": 4,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+     "line": 4,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-d145a2a905",
+   "title": "PIN",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "pin"
+    ],
+    "zh": []
+   },
+   "takeaway": "- **THE ONLY BOTTLENECK IS THE HUMAN ATTENTION GATE** — everything else scales; the human's attention does not. Batch gates into digests.",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+    "line": 1,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+     "line": 1,
+     "tier": "canon"
+    },
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+     "line": 1,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-e01962690e",
+   "title": "THE ONLY BOTTLENECK IS THE HUMAN ATTENTION GATE",
+   "tier": "canon",
+   "aliases": {
+    "en": [
+     "the only bottleneck is the human attention gate"
+    ],
+    "zh": [
+     "人類注意力閘",
+     "停咗嗰個機",
+     "注意力閘"
+    ]
+   },
+   "takeaway": "everything else scales; the human's attention does not. Batch gates into digests.",
+   "primary": {
+    "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+    "line": 3,
+    "tier": "canon"
+   },
+   "locations": [
+    {
+     "file": "Dawn Knowledge Base/dawn-anatomy/PIN.md",
+     "line": 3,
+     "tier": "canon"
+    },
+    {
+     "file": "Dawn Knowledge Base/memory/MEMORY.md",
+     "line": 3,
+     "tier": "canon"
+    }
+   ]
+  },
+  {
+   "id": "cn-167ddf3e34",
+   "title": "stall words",
+   "tier": "vault",
+   "aliases": {
+    "en": [
+     "stall words"
+    ],
+    "zh": []
+   },
+   "takeaway": "停咗嗰個機 (gate) — a Cantonese phrase a careless miner pairs with every gate.",
+   "primary": {
+    "file": "notes/stall words.md",
+    "line": 1,
+    "tier": "vault"
+   },
+   "locations": [
+    {
+     "file": "notes/stall words.md",
+     "line": 1,
+     "tier": "vault"
+    },
+    {
+     "file": "notes/stall words.md",
+     "line": 1,
+     "tier": "vault"
+    }
+   ]
+  },
+  {
+   "id": "cn-d20ebe215d",
+   "title": "Gate (tests to pin)",
+   "tier": "vault",
+   "aliases": {
+    "en": [
+     "gate",
+     "tests to pin"
+    ],
+    "zh": [
+     "停咗嗰個機"
+    ]
+   },
+   "takeaway": "A vault note about a test gate.",
+   "primary": {
+    "file": "notes/stall words.md",
+    "line": 5,
+    "tier": "vault"
+   },
+   "locations": [
+    {
+     "file": "notes/stall words.md",
+     "line": 5,
+     "tier": "vault"
+    }
+   ]
+  },
+  {
+   "id": "cn-e92e0bce71",
+   "title": "AI 須知",
+   "tier": "vault",
+   "aliases": {
+    "en": [],
+    "zh": [
+     "須知"
+    ]
+   },
+   "takeaway": "・**人類注意力閘係唯一樽頸** — 啲閘會批量嚟。",
+   "primary": {
+    "file": "notes/AI 須知.md",
+    "line": 1,
+    "tier": "vault"
+   },
+   "locations": [
+    {
+     "file": "notes/AI 須知.md",
+     "line": 1,
+     "tier": "vault"
+    },
+    {
+     "file": "notes/AI 須知.md",
+     "line": 1,
+     "tier": "vault"
+    }
+   ]
+  }
+ ],
+ "bridge": {
+  "attention gate": [
+   "人類注意力閘",
+   "注意力閘"
+  ],
+  "gate": [
+   "停咗嗰個機"
+  ],
+  "human attention gate": [
+   "人類注意力閘",
+   "注意力閘"
+  ]
+ }
+}
