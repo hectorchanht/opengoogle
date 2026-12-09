@@ -1,7 +1,8 @@
 // OpenGoogle seam tests — `node test.js`. CI runs this on every push; it fails if any seam breaks.
 // Seams: (1) the Canon Navigator map contract, (2) the vault link graph, (3) PageRank/TrustRank,
 // (4) bridged query forms and their specificity weight, (5) the acceptance test
-// (注意力閘 ≡ "attention gate" → same node), (6) provenance on every result, (7) the public page STATUS.
+// (注意力閘 ≡ "attention gate" → same node), (6) provenance on every result, (7) the public page STATUS,
+// (8) freshness as its own signal, (9) per-map query tables, (10) the CLI reads the map, never rebuilds per query.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -89,10 +90,61 @@ ok(fake.results[0].provenance[1].stale === 'file missing' && fake.results[0].pro
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
 const i18n = JSON.parse(/const I18N=(\{.*?\});\n/s.exec(html)[1])
 ok(!/No engine is built yet/.test(i18n.statusBody.en), 'STATUS no longer claims no engine exists')
-ok(/Turn 1 v0/.test(i18n.statusBody.en) && /第一轉 v0/.test(i18n.statusBody.zh), 'STATUS names Turn 1 v0 in both languages')
+ok(/Turn 1 v1/.test(i18n.statusBody.en) && /第一轉 v1/.test(i18n.statusBody.zh) && /Turn 1 v1/.test(i18n.status.en), 'STATUS names Turn 1 v1 in both languages')
+ok(/freshness/.test(i18n.statusBody.en) && /dogfood/.test(i18n.statusBody.en), 'STATUS names the freshness signal and the dogfood gate')
 ok(/not public|not yet public/i.test(i18n.statusBody.en), 'STATUS says the engine is not public yet (dogfood gate)')
 ok(/<link rel="canonical"/.test(html) && /og:image/.test(html), 'page keeps its canonical link and media card')
 ok(!fs.readdirSync(path.join(__dirname, 'test')).some(f => /canon-nav\.json$|ranks\.json$/.test(f)), 'no real canon index is committed to this public repo')
+
+// --- (8) freshness: its own signal, small, ordered by file age ---
+const NOW = Date.UTC(2026, 11, 7)
+const DAY = 86400000
+ok(og.freshnessOf(NOW, NOW) === og.W.freshness, 'a file edited now adds the full freshness weight')
+ok(Math.abs(og.freshnessOf(NOW - og.W.halfLifeDays * DAY, NOW) - og.W.freshness / 2) < 1e-9, 'one half-life old adds half')
+ok(og.freshnessOf(undefined, NOW) === 0 && og.freshnessOf(NOW + DAY, NOW) === og.W.freshness, 'unknown mtime adds nothing; a future mtime is capped at full')
+ok(ranks.version === og.RANKS_VERSION && files.every(f => ranks.mtime[f] > 0), 'ranks carry their version and an mtime for every ranked file')
+ok(zh.results.every(r => typeof r.signals.freshness === 'number'), 'every result shows its freshness signal')
+const ageRanks = { ...ranks, mtime: { ...ranks.mtime } }
+for (const f of files) ageRanks.mtime[f] = NOW - 365 * DAY
+const oldTop = og.search(map, ageRanks, 'gate', { now: NOW, limit: 20 }).results
+const notes = 'notes/stall words.md'
+ageRanks.mtime[notes] = NOW
+const freshRun = og.search(map, ageRanks, 'gate', { now: NOW, limit: 20 }).results
+const gateNote = freshRun.find(r => r.provenance[0].file === notes)
+const gateNoteOld = oldTop.find(r => r.provenance[0].file === notes)
+ok(gateNote && gateNoteOld && gateNote.score > gateNoteOld.score && gateNote.signals.freshness > 3.9, 'touching a file lifts its nodes by the freshness signal (' + (gateNoteOld && gateNoteOld.score) + ' → ' + (gateNote && gateNote.score) + ')')
+ok(freshRun[0].id === oldTop[0].id, 'freshness reorders near-ties only: the best match still leads (' + freshRun[0].title + ')')
+ok(og.search(map, ageRanks, '注意力閘', { now: NOW }).results[0].id === PIN_RULE, 'the acceptance holds when the PIN is a year old and a rival note is fresh')
+
+// --- (9) per-map query tables are built once per map object ---
+ok(og.prepare(map) === og.prepare(map), 'the same map reuses its prepared tables')
+ok(og.prepare(JSON.parse(JSON.stringify(map))) !== og.prepare(map), 'a rebuilt map (new object) gets fresh tables')
+
+// --- (10) the CLI reads the navigator's map; it rebuilds only when asked or when there is none ---
+{
+  const os = require('os')
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'og-home-'))
+  const prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = home
+  const cli = require('./engine/cli.js')
+  const liveMap = { ...map, root: ROOT }
+  let rebuilds = 0, stored = null
+  const nav = { VAULT: ROOT, read: () => stored, rebuild: () => { rebuilds++; stored = liveMap; return { changed: true } } }
+  const r1 = cli.run('attention gate', { nav })
+  ok(rebuilds === 1 && r1.results[0].id === PIN_RULE, 'no map yet → the CLI builds it once, then answers')
+  const r2 = cli.run('注意力閘', { nav })
+  ok(rebuilds === 1 && r2.results[0].id === PIN_RULE, 'a query with a map on hand does not rebuild (board tick owns rebuilds)')
+  cli.run('x', { nav, rebuild: true })
+  ok(rebuilds === 2, '--rebuild forces the navigator source check')
+  ok(JSON.parse(fs.readFileSync(path.join(home, 'ranks.json'), 'utf8')).version === og.RANKS_VERSION, 'ranks cache is written outside the repo, versioned')
+  const cliSrc = fs.readFileSync(path.join(__dirname, 'engine', 'cli.js'), 'utf8')
+  ok(!/worktrees/.test(cliSrc) && /'agent-board', 'navigator\.js'/.test(cliSrc), 'the navigator is found at ~/agent-board/navigator.js, not a worktree')
+  let threw = ''
+  try { cli.open({ nav: { VAULT: ROOT, read: () => ({ version: 9, nodes: [], bridge: {} }), rebuild() {} } }) } catch (e) { threw = e.message }
+  ok(/breaks the contract/.test(threw), 'a map of the wrong shape fails loudly, never an empty answer')
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+  fs.rmSync(home, { recursive: true, force: true })
+}
 
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)

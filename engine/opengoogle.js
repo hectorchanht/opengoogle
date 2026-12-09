@@ -1,12 +1,13 @@
 'use strict'
-// OpenGoogle engine — Turn 1 v0: ranked retrieval over the Dawn vault/canon, provenance on every result.
+// OpenGoogle engine — Turn 1 v1: ranked retrieval over the Dawn vault/canon, provenance on every result.
 //
 // Division of labour (one owner per fact):
 //  - The Canon Navigator (agent-board navigator.js) owns the concept map: nodes, EN/ZH aliases,
 //    locations, and the EN↔ZH bridge (mined pairs + its curated canon-glossary.json).
 //    This engine reads that map; it never re-extracts aliases or keeps a second glossary.
 //  - This engine owns ranking: the vault link graph, PageRank with TrustRank seeds
-//    (the canon tier is the trusted seed set), bridge-term specificity, and provenance.
+//    (the canon tier is the trusted seed set), bridge-term specificity, freshness, and provenance.
+//    It is the ONE scorer: the navigator's query() and the board's /api/canon/search both call search().
 //
 // Pure functions apart from fs reads in linkGraph/provenance. No dependencies, no build.
 const fs = require('fs')
@@ -149,17 +150,40 @@ function matchScore(f, a) {
 }
 
 const TIER_BOOST = { canon: 8, mirror: 4, vault: 0 }
-const W = { authority: 12, locations: 1, locationsCap: 4 }
+const W = { authority: 12, locations: 1, locationsCap: 4, freshness: 4, halfLifeDays: 30 }
+const DAY = 86400000
 
-// Rank every node for q. Score = match × form weight + tier + authority + mirrors.
+// Freshness, a signal of its own (founding brief: PageRank + TrustRank + edge policy + freshness):
+// W.freshness × 0.5^(age / half-life), age = now − mtime of the node's primary file. A file
+// edited today adds the full weight, one untouched for a month half of it. Small on purpose:
+// it orders near-ties, it never outvotes a match. Unknown mtime → 0, said in the signal.
+function freshnessOf(mtimeMs, now) {
+  if (!(mtimeMs > 0)) return 0
+  const age = Math.max(0, now - mtimeMs) / DAY
+  return W.freshness * Math.pow(0.5, age / W.halfLifeDays)
+}
+
+// Per-map query tables, built once per map object and reused by every query on it
+// (19k nodes on the real canon: rebuilding them per query cost ~200 ms).
+const prepared = new WeakMap()
+function prepare(map) {
+  let p = prepared.get(map)
+  if (!p) {
+    p = { tables: bridgeTables(map), names: (map.nodes || []).map(n => [key(n.title), ...n.aliases.en, ...n.aliases.zh]) }
+    prepared.set(map, p)
+  }
+  return p
+}
+
+// Rank every node for q. Score = match × form weight + tier + authority + mirrors + freshness.
 // A bridged form's weight falls with how many nodes it names (its df): a bridge term that
 // tags hundreds of nodes ("gate" → one Cantonese phrase) carries almost no signal; a
 // specific one (注意力閘 ↔ attention gate) carries nearly as much as the query itself.
-function search(map, ranks, q, { limit = 10 } = {}) {
-  const forms = [...formsOf(q, bridgeTables(map)).values()]
+function search(map, ranks, q, { limit = 10, now = Date.now() } = {}) {
+  const { tables, names } = prepare(map)
+  const forms = [...formsOf(q, tables).values()]
   if (!forms.length) return { query: q, forms: [], results: [] }
   const nodes = map.nodes || []
-  const names = nodes.map(n => [key(n.title), ...n.aliases.en, ...n.aliases.zh])
   for (const f of forms) {
     if (f.how === 'direct') { f.weight = 1; continue }
     let df = 0
@@ -168,6 +192,7 @@ function search(map, ranks, q, { limit = 10 } = {}) {
     f.weight = Math.min(0.95, 1 / (1 + Math.log10(1 + df)))
   }
   const auth = (ranks && ranks.authority) || {}
+  const mtime = (ranks && ranks.mtime) || {}
   const scored = []
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
@@ -187,8 +212,9 @@ function search(map, ranks, q, { limit = 10 } = {}) {
       tier: TIER_BOOST[n.tier] || 0,
       authority: +(W.authority * a).toFixed(3),
       locations: Math.min(W.locationsCap, (n.locations.length - 1) * W.locations),
+      freshness: +freshnessOf(mtime[n.primary.file], now).toFixed(3),
     }
-    scored.push({ score: +(signals.match + signals.tier + signals.authority + signals.locations).toFixed(3), signals, form: bestForm, node: n })
+    scored.push({ score: +(signals.match + signals.tier + signals.authority + signals.locations + signals.freshness).toFixed(3), signals, form: bestForm, node: n })
   }
   scored.sort((x, y) => y.score - x.score || (x.node.id < y.node.id ? -1 : 1))
   return {
@@ -236,6 +262,7 @@ function clearCache() { md5Cache.clear() }
 
 // ---- index: the graph + ranks for one navigator map ----
 // Seeds = files holding canon-tier nodes (dawn-anatomy registers + canon MEMORY.md).
+const RANKS_VERSION = 2 // 2 = carries mtime (freshness); a cache of another version is rebuilt
 function buildRanks(map, root) {
   const files = [...new Set(map.nodes.flatMap(n => n.locations.map(l => l.file)))].sort()
   const seeds = [...new Set(map.nodes.filter(n => n.tier === 'canon').flatMap(n => n.locations.filter(l => l.tier === 'canon').map(l => l.file)))].sort()
@@ -243,7 +270,11 @@ function buildRanks(map, root) {
   const pr = pagerank(graph, { seeds })
   let edges = 0
   for (const s of graph.out.values()) edges += s.size
-  return { signature: map.signature, files: files.length, seeds: seeds.length, edges, iterations: pr.iterations, authority: pr.authority }
+  // mtime per file for the freshness signal. The navigator signature covers every source mtime,
+  // so ranks cached per signature never carry a stale mtime.
+  const mtime = {}
+  for (const f of files) { try { mtime[f] = Math.round(fs.statSync(path.join(root, f)).mtimeMs) } catch {} }
+  return { version: RANKS_VERSION, signature: map.signature, files: files.length, seeds: seeds.length, edges, iterations: pr.iterations, authority: pr.authority, mtime }
 }
 
-module.exports = { key, checkMap, linkGraph, pagerank, formsOf, bridgeTables, matchScore, search, withProvenance, buildRanks, clearCache }
+module.exports = { W, RANKS_VERSION, key, checkMap, linkGraph, pagerank, formsOf, bridgeTables, prepare, freshnessOf, matchScore, search, withProvenance, buildRanks, clearCache }

@@ -2,12 +2,13 @@
 
 Dawn's search-and-ranking app. Live: https://opengoogle.dawnstudio.app/
 
-Status: Turn 1 v0 — the inward engine ranks the Dawn vault/canon on Dawn's own machine, provenance on every result. Not public yet (Turn 2 waits on the dogfood gate).
+Status: Turn 1 v1 — the engine is the one ranker behind every canon lookup on Dawn's own machine (the Canon Navigator's `query()` and the agent board's `/api/canon/search`), provenance on every result. Not public yet (Turn 2 waits on the dogfood gate: a week of agent lookups, misses logged by the board).
 
-## Engine (Turn 1 v0)
-- `engine/opengoogle.js` — ranking: vault link graph (`[[wikilinks]]` + relative `.md` links), PageRank with TrustRank seeds (canon-tier files), bridge-term specificity (a bridge term naming many nodes weighs less), provenance (file, line, MD5, source line; stale lines flagged, never dropped).
-- `engine/cli.js` — `node engine/cli.js "<query>"` (`--json`, `--status`).
-- The concept map is **not** built here. It comes from the Canon Navigator (agent-board `navigator.js`, its own `canon-glossary.json` for EN↔ZH gaps). Set `OPENGOOGLE_NAVIGATOR` to its path if it is not under `~/agent-board`. Ranks are cached per navigator signature in `$OPENGOOGLE_HOME` (default `~/.opengoogle`) — canon text never lands in this public repo.
+## Engine (Turn 1 v1)
+- `engine/opengoogle.js` — ranking: vault link graph (`[[wikilinks]]` + relative `.md` links), PageRank with TrustRank seeds (canon-tier files), bridge-term specificity (a bridge term naming many nodes weighs less), freshness (its own small signal: primary file age, 30-day half-life), provenance (file, line, MD5, source line; stale lines flagged, never dropped).
+- `engine/cli.js` — `node engine/cli.js "<query>"` (`--json`, `--status`, `--rebuild`). Reads the navigator's map as built; the board's `canon-nav` tick rebuilds it, never a query.
+- On the board: `curl -s 'localhost:3232/api/canon/search?q=<query>'` — same engine, map and ranks already in memory; zero-result queries land in the board's miss log (`/api/canon/search/misses`).
+- The concept map is **not** built here. It comes from the Canon Navigator (`~/agent-board/navigator.js`, its own `canon-glossary.json` for EN↔ZH gaps); the navigator's `query()` delegates here, so there is one scorer. Set `OPENGOOGLE_NAVIGATOR` only if the board is elsewhere. Ranks are cached per navigator signature in `$OPENGOOGLE_HOME` (default `~/.opengoogle`) — canon text never lands in this public repo.
 
 ## Tests
 - `node test.js` — seam tests on a synthetic fixture vault (`test/fixture-vault`, map built by the real navigator into `test/fixture-nav.json`). CI runs it on every push.
