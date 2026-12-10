@@ -9,3 +9,5 @@ jobs:
         with:
           node-version: 20
       - run: node test.js
+      - name: Dawn Chrome check (shared header/footer, fetched from dawnstudio.app)
+        run: node scripts/dawn-chrome.mjs check

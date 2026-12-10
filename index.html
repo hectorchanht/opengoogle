@@ -27,10 +27,6 @@
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);line-height:1.55}
 .wrap{max-width:720px;margin:0 auto;padding:0 20px;min-width:0}
 a{color:var(--accent-soft)}
-header.utility{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line);max-width:720px;margin:0 auto;padding:10px 20px}
-.brand{display:flex;align-items:center;gap:10px;color:var(--text);text-decoration:none;font-weight:700;min-width:0}
-.brand img{border-radius:9px;flex:none}
-.brand span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lang-switch{display:flex;gap:6px;flex:none}
 .lang-switch button{background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font:inherit;font-size:.85rem;cursor:pointer;max-width:100%}
 .lang-switch button[aria-pressed="true"]{color:var(--text);border-color:var(--accent)}
@@ -45,25 +41,44 @@ h2{font-family:var(--serif);font-size:1.5rem;margin:0 0 14px}
 .card p{margin:0 0 12px;overflow-wrap:anywhere}.card p:last-child{margin-bottom:0}
 .card ol{margin:0;padding-left:22px}.card li{margin-bottom:10px;overflow-wrap:anywhere}
 .goal{font-family:var(--serif);font-size:1.15rem;line-height:1.6}
-footer{border-top:1px solid var(--line);margin-top:48px;padding:26px 20px 40px;max-width:720px;margin-left:auto;margin-right:auto;display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;color:var(--muted);font-size:.92rem}
-footer p{margin:0}
-footer .links{display:flex;gap:16px;flex-wrap:wrap}
-footer a{color:var(--muted);text-decoration:none}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
   <link rel="canonical" href="https://opengoogle.dawnstudio.app/">
+<!--dawn-chrome:style-->
+<style data-dawn-chrome="style" data-v="1">
+header.dawn-header[data-dawn-chrome],footer.dawn-footer[data-dawn-chrome]{box-sizing:border-box;display:block;position:relative;width:100%;max-width:none;min-height:0;margin:0;padding:14px var(--dawn-pad,20px);background:var(--dawn-bg,transparent);color:inherit;font:inherit;border:0;flex:none}
+header.dawn-header[data-dawn-chrome]{margin-bottom:var(--dawn-gap,0);border-bottom:1px solid var(--dawn-line,color-mix(in srgb,currentColor 14%,transparent))}
+header.dawn-header--fixed[data-dawn-chrome]{position:fixed;top:0;left:0;right:0;z-index:50;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+header.dawn-header--sticky[data-dawn-chrome]{position:sticky;top:0;z-index:50;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.dawn-header__inner,.dawn-footer__inner{max-width:var(--dawn-max,1080px);margin:0 auto}
+.dawn-header__inner{display:flex;align-items:center;flex-wrap:wrap;gap:10px 22px;min-height:44px}
+.dawn-header[data-dawn-chrome] .dawn-header__brand{display:inline-flex;align-items:center;gap:10px;margin-right:auto;color:inherit;font-weight:800;letter-spacing:.02em;text-decoration:none;white-space:nowrap}
+.dawn-header__brand img{width:32px;height:32px;border-radius:8px;flex:none}
+.dawn-header__nav{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0}
+.dawn-header[data-dawn-chrome] .dawn-header__nav a{color:inherit;opacity:.75;font-weight:600;text-decoration:none;white-space:nowrap}
+.dawn-header[data-dawn-chrome] .dawn-header__nav a:hover,.dawn-header[data-dawn-chrome] .dawn-header__nav a:focus-visible{opacity:1;color:var(--dawn-accent,inherit)}
+.dawn-header__actions{display:flex;align-items:center;gap:8px}
+@media (max-width:640px){.dawn-header__nav{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}}
+footer.dawn-footer[data-dawn-chrome]{margin-top:48px;padding-top:26px;padding-bottom:40px;border-top:1px solid var(--dawn-line,color-mix(in srgb,currentColor 14%,transparent));font-size:.875rem;line-height:1.6}
+.dawn-footer__inner{display:flex;flex-direction:column;gap:10px}
+.dawn-footer[data-dawn-chrome] p{margin:0;color:inherit}
+.dawn-footer__links,.dawn-footer__fleet{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0}
+.dawn-footer[data-dawn-chrome] a{color:inherit;opacity:.75;text-decoration:none}
+.dawn-footer[data-dawn-chrome] a:hover,.dawn-footer[data-dawn-chrome] a:focus-visible{opacity:1;color:var(--dawn-accent,inherit)}
+.dawn-footer[data-dawn-chrome] .dawn-footer__fleet a:first-child{font-weight:700;opacity:.9}
+.dawn-footer[data-dawn-chrome] .dawn-footer__legal{opacity:.6}
+</style>
+<!--/dawn-chrome:style-->
 </head>
 <body id="top">
-<header class="utility">
-  <a class="brand" href="#top" aria-label="OpenGoogle home">
-    <img src="/icon-192.png" alt="OpenGoogle logo" width="40" height="40">
-    <span>OpenGoogle</span> <span data-i18n="hall">· Dawn Studio</span>
-  </a>
-  <div class="lang-switch" role="group" aria-label="Language">
-    <button type="button" data-lang="en" aria-pressed="true">EN</button>
-    <button type="button" data-lang="zh" aria-pressed="false">繁中</button>
+<!--dawn-chrome:header-->
+<header class="dawn-header" data-dawn-chrome="header" style="--dawn-accent:#ff8a3d;--dawn-max:720px;--dawn-line:var(--line)">
+  <div class="dawn-header__inner">
+    <a class="dawn-header__brand" href="/" aria-label="OpenGoogle home"><img src="/icon-192.png" alt="" width="32" height="32"><span>OpenGoogle</span> <span data-i18n="hall">· Dawn Studio</span></a>
+    <div class="dawn-header__actions"><div class="lang-switch" role="group" aria-label="Language"><button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="zh" aria-pressed="false">繁中</button></div></div>
   </div>
 </header>
+<!--/dawn-chrome:header-->
 <main class="wrap">
   <div class="hero">
     <p class="eyebrow" data-i18n="eyebrow">A Dawn Studio founding project</p>
@@ -76,17 +91,16 @@ footer a{color:var(--muted);text-decoration:none}
   <section><h2 data-i18n="roadH">Roadmap</h2><div class="card"><ol><li data-i18n="r0">Turn 1 — Inward first: search and rank the Dawn DB itself. Acceptance ties to the Canon Navigator's own test （注意力閘 ≡ “attention gate” → same node), plus ranked retrieval over the vault/canon with provenance on every result.</li><li data-i18n="r1">Turn 2 — Outward second: the same engine offered publicly as a Dawn product — scope and surface to be grilled when the inward engine verifies. Do not build outward before inward proves itself (dogfood gate).</li></ol></div></section>
   <section><h2 data-i18n="statusH">Status</h2><div class="card"><p data-i18n="statusBody">Turn 1 v1 shipped 2026-12-07: the engine is now the only ranker behind the Canon Navigator's own lookups and the Dawn agent board's canon search, so every canon lookup on Dawn's machine comes back ranked with provenance (file, line and an MD5 of the source). Turn 1 v0 (2026-12-06) built it: the Canon Navigator's concept map (no second index), PageRank over the vault's own links seeded by the canon (TrustRank). v1 adds freshness as a separate signal and answers a lookup in well under a second, because the map is rebuilt on the board's tick instead of on every query. The acceptance still passes on the real canon: 注意力閘 and “attention gate” both resolve to the same node, the human-attention-gate rule in PIN. The engine is not public yet and nothing here is searchable by the public: Dawn's agents now use it for a week of daily canon lookups, with every miss logged, and Turn 2 (outward) waits for that (dogfood gate).</p></div></section>
 </main>
-<footer>
-  <p data-i18n="footStudio">Dawn Studio · Independent software.</p>
-  <div class="links">
-    <a href="https://dawnstudio.app/examples">Examples</a>
-    <a href="https://dawnstudio.app/changelog">Changelog</a>
-    <a href="https://dawnstudio.app/blog">Blog</a>
-    <a href="https://dawnstudio.app/canon">Canon</a>
-    <a href="https://dawnstudio.app/privacy.html">Privacy</a>
-    <a href="#top" aria-label="Back to top">↑<span class="sr-only">Back to top</span></a>
+<!--dawn-chrome:footer-->
+<footer class="dawn-footer" data-dawn-chrome="footer" style="--dawn-accent:#ff8a3d;--dawn-max:720px;--dawn-line:var(--line)">
+  <div class="dawn-footer__inner">
+    <p class="dawn-footer__product"><strong>OpenGoogle</strong> · a Dawn Studio product</p>
+    <nav class="dawn-footer__links" aria-label="OpenGoogle"><a href="https://dawnstudio.app/examples">Examples</a><a href="https://dawnstudio.app/canon">Canon</a></nav>
+    <nav class="dawn-footer__fleet" aria-label="Dawn Studio"><a href="https://dawnstudio.app/">Dawn Studio</a><a href="https://dawnstudio.app/apps">Apps</a><a href="https://dawnstudio.app/games">Games</a><a href="https://dawnstudio.app/open">Open Series</a><a href="https://dawnstudio.app/blog">Blog</a><a href="https://dawnstudio.app/changelog">Changelog</a><a href="https://dawnstudio.app/privacy">Privacy</a></nav>
+    <p class="dawn-footer__legal">© 2026 Dawn Studio · Built in the open by one human + AI</p>
   </div>
 </footer>
+<!--/dawn-chrome:footer-->
 <script>
 const I18N={"hall": {"en": "· Dawn Studio", "zh": "· Dawn Studio"}, "eyebrow": {"en": "A Dawn Studio founding project", "zh": "Dawn Studio 立派項目"}, "status": {"en": "Turn 1 v1 — inward engine ranks every canon lookup on Dawn's own machine; not public yet", "zh": "第一轉 v1 — 向內引擎為 Dawn 自己部機上每次正史查詢排名；未公開"}, "statusH": {"en": "Status", "zh": "狀態"}, "statusBody": {"en": "Turn 1 v1 shipped 2026-12-07: the engine is now the only ranker behind the Canon Navigator's own lookups and the Dawn agent board's canon search, so every canon lookup on Dawn's machine comes back ranked with provenance (file, line and an MD5 of the source). Turn 1 v0 (2026-12-06) built it: the Canon Navigator's concept map (no second index), PageRank over the vault's own links seeded by the canon (TrustRank). v1 adds freshness as a separate signal and answers a lookup in well under a second, because the map is rebuilt on the board's tick instead of on every query. The acceptance still passes on the real canon: 注意力閘 and “attention gate” both resolve to the same node, the human-attention-gate rule in PIN. The engine is not public yet and nothing here is searchable by the public: Dawn's agents now use it for a week of daily canon lookups, with every miss logged, and Turn 2 (outward) waits for that (dogfood gate).", "zh": "第一轉 v1 已於 2026-12-07 出貨：引擎而家係 Canon Navigator 自己嘅查詢同 Dawn agent board 正史搜尋背後唯一嘅排名器，所以 Dawn 部機上每一次正史查詢都會排好名、附出處（檔案、行號同原文 MD5）返嚟。第一轉 v0（2026-12-06）起咗佢：讀 Canon Navigator 嘅概念地圖（唔另起第二個索引），用 vault 自己嘅連結做 PageRank、以正史做種子（TrustRank）。v1 加咗 freshness 做獨立訊號，而地圖改喺 board 嘅 tick 重建、唔再每次查詢都重建，所以一次查詢遠低於一秒。驗收喺真正史上照樣通過：注意力閘同「attention gate」都指向同一節點 —— PIN 入面人類注意力閘嗰條。引擎未公開，公眾暫時搜唔到任何嘢：Dawn 嘅 agent 會用佢做一個星期日常正史查詢、每次搵唔到都記低，第二轉（向外）要等呢個 dogfood 閘過咗先開。"}, "whatH": {"en": "What it is", "zh": "呢個係咩"}, "goalH": {"en": "End Goal", "zh": "終極目標"}, "roadH": {"en": "Roadmap", "zh": "路線圖"}, "roadSoon": {"en": "Roadmap — founding brief in preparation", "zh": "路線圖 — 立派文件準備中"}, "footStudio": {"en": "Dawn Studio · Independent software.", "zh": "Dawn Studio · 獨立軟件。"}, "w0": {"en": "Its engine is the PageRank lineage learned on founding night (Brin & Page mechanics + TrustRank seeds + edge policy + freshness as a separate signal), rebuilt Dawn-style: open, inspectable, and graded by the three hands — machine score, editor curation, public handpicks.", "zh": "引擎係立派嗰晚學識嘅 PageRank 血統（Brin & Page 機制 + TrustRank 種子 + edge policy + freshness 獨立訊號），用 Dawn 方式重造：開放、可查驗、由三手評級 —— 機器分數、編輯策展、公眾精選。"}, "w1": {"en": "Founding assets already exist — assemble, don't restart: the Google-ranking research full text (vault: OpenPaper shelf), the interactive PageRank lab page (a working power-iteration + random-surfer demonstrator), and the MD auto-grader sibling mechanism.", "zh": "立派資產已經存在 —— 組裝，唔好由零開始：Google 排名研究全文（vault：OpenPaper 書架）、互動 PageRank 實驗頁（可行走嘅 power-iteration + random-surfer 示範）、同 MD auto-grader 姊妹機制。"}, "w2": {"en": "Standing rule: no claim before material — “searches the Dawn DB” is a claim that lands only when the inward engine passes its acceptance tests.", "zh": "常設規則：無材料唔落主張 —— 「搜尋到 Dawn DB」呢句說話，要等向內引擎過晒驗收測試先可以講。"}, "hero": {"en": "Dawn's search-and-ranking app — a PageRank-lineage engine, open and inspectable, first turned inward on the Dawn canon itself, then outward.", "zh": "Dawn 嘅搜尋與排名 app —— PageRank 血統嘅引擎，開放、可查驗；先向內搜尋 Dawn 正史本身，再向外開放。"}, "goal": {"en": "A search-and-ranking engine Dawn can inspect end to end: first the Canon Navigator's engine room — ranked retrieval over the vault and canon, with provenance on every result — then the same engine offered publicly as a Dawn product.", "zh": "一個 Dawn 可以由頭查到尾嘅搜尋與排名引擎：先做 Canon Navigator 嘅引擎房 —— 對 vault 同正史做排名檢索、每個結果都有出處 —— 再將同一引擎公開成為 Dawn 產品。"}, "r0": {"en": "Turn 1 — Inward first: search and rank the Dawn DB itself. Acceptance ties to the Canon Navigator's own test （注意力閘 ≡ “attention gate” → same node), plus ranked retrieval over the vault/canon with provenance on every result.", "zh": "第一轉 —— 先向內：搜尋同排名 Dawn DB 本身。驗收綁住 Canon Navigator 自家測試（注意力閘 ≡「attention gate」→ 同一節點），加上對 vault／正史嘅排名檢索、每個結果都有出處。"}, "r1": {"en": "Turn 2 — Outward second: the same engine offered publicly as a Dawn product — scope and surface to be grilled when the inward engine verifies. Do not build outward before inward proves itself (dogfood gate).", "zh": "第二轉 —— 後向外：同一引擎公開成為 Dawn 產品 —— 範圍同版面等向內引擎驗證後再 grill。向內未證明自己之前，唔起向外（dogfood 閘）。"}};
 function setLang(l){document.documentElement.lang=l==="zh"?"zh-Hant":"en";
