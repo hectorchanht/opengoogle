@@ -282,6 +282,60 @@ function knownBug(bugHolds, name) { if (bugHolds) { known++; console.error('KNOW
   fs.rmSync(home, { recursive: true, force: true })
 }
 
+// --- (12) the CLI entry point end to end: a real `node engine/cli.js` process against a stub navigator ---
+{
+  const os = require('os')
+  const { spawnSync } = require('child_process')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-cli-'))
+  const navFile = path.join(tmp, 'navigator.js')
+  const counter = path.join(tmp, 'rebuilds')
+  // The stub serves the fixture map with this repo's fixture vault as root, and counts rebuilds on disk.
+  fs.writeFileSync(navFile, `
+const fs = require('fs')
+const map = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(__dirname, 'test', 'fixture-nav.json'))}, 'utf8'))
+map.root = ${JSON.stringify(ROOT)}
+module.exports = { VAULT: map.root, read: () => map, rebuild() { fs.appendFileSync(${JSON.stringify(counter)}, 'x') } }
+`)
+  const env = { ...process.env, OPENGOOGLE_NAVIGATOR: navFile, OPENGOOGLE_HOME: path.join(tmp, 'home'), HOME: tmp }
+  const runCli = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'engine', 'cli.js'), ...args], { env, encoding: 'utf8' })
+  const rebuilds = () => { try { return fs.readFileSync(counter, 'utf8').length } catch { return 0 } }
+
+  const js = runCli('--json', 'attention', 'gate')
+  let parsed = null
+  try { parsed = JSON.parse(js.stdout) } catch {}
+  ok(js.status === 0 && parsed && parsed.results[0].id === PIN_RULE, 'cli main: --json prints parseable results, multi-word args joined into one query')
+  ok(parsed && parsed.results.every(r => r.provenance.length && r.provenance.every(p => /^[0-9a-f]{32}$/.test(p.md5))), 'cli main: --json results carry provenance with md5')
+  ok(fs.existsSync(path.join(tmp, 'home', 'ranks.json')), 'cli main: ranks.json lands in OPENGOOGLE_HOME')
+
+  const js2 = runCli('attention', '--json', 'gate')
+  let p2 = null
+  try { p2 = JSON.parse(js2.stdout) } catch {}
+  ok(p2 && parsed && p2.query === 'attention gate' && parsed.query === 'attention gate', 'cli main: a flag in the middle of the query is removed, not searched for')
+
+  const txt = runCli('attention gate')
+  ok(txt.status === 0 && /^forms: /.test(txt.stdout) && /^#1 /m.test(txt.stdout) && txt.stdout.includes(PIN_RULE), 'cli main: plain output lists forms then ranked lines')
+  ok(/^ {6}\S.*:\d+ {2}md5=[0-9a-f]{32}/m.test(txt.stdout), 'cli main: plain output prints file:line md5 under each result')
+
+  const st = runCli('--status')
+  let s = null
+  try { s = JSON.parse(st.stdout) } catch {}
+  ok(st.status === 0 && s && s.navigator === navFile && s.nodes === map.nodes.length && s.root === ROOT, 'cli main: --status reports navigator path, root and node count')
+  ok(s && typeof s.rankedFiles === 'number' && !isNaN(Date.parse(s.builtAt)), 'cli main: --status reports rank facts and an ISO builtAt')
+  const bare = runCli()
+  ok(bare.status === 0 && JSON.parse(bare.stdout).nodes === map.nodes.length, 'cli main: no query prints status instead of an empty search')
+
+  ok(rebuilds() === 0, 'cli main: plain queries never ask the navigator to rebuild')
+  runCli('--rebuild', '--json', 'gate')
+  ok(rebuilds() === 1, 'cli main: --rebuild runs the navigator source check once')
+
+  // No navigator anywhere → a loud, actionable error and a non-zero exit, never an empty answer.
+  const lost = spawnSync(process.execPath, [path.join(__dirname, 'engine', 'cli.js'), 'gate'],
+    { env: { ...env, OPENGOOGLE_NAVIGATOR: path.join(tmp, 'missing.js') }, encoding: 'utf8' })
+  ok(lost.status !== 0 && /Canon Navigator not found; set OPENGOOGLE_NAVIGATOR/.test(lost.stderr), 'cli main: no navigator → non-zero exit naming OPENGOOGLE_NAVIGATOR')
+
+  fs.rmSync(tmp, { recursive: true, force: true })
+}
+
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
