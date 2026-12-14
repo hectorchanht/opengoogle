@@ -336,6 +336,84 @@ module.exports = { VAULT: map.root, read: () => map, rebuild() { fs.appendFileSy
   fs.rmSync(tmp, { recursive: true, force: true })
 }
 
+// --- (13) coverage burn 3, 2026-12-14: bridge directions, n-gram caps, buildRanks seeds, page i18n ---
+{
+  const os = require('os')
+  // formsOf(): ZH → EN direction, the n-gram windows, digit-only runs
+  const t = og.bridgeTables({ bridge: { 'focus': ['專注'], 'a b c d e': ['五字'], 'a b c d e f': ['六字'], '1234': ['數字'],
+    'long': ['一二三四五六七八九十甲乙'], 'longer': ['一二三四五六七八九十甲乙丙'] } })
+  const fz = og.formsOf('我要專注', t)
+  ok(fz.get('focus') && fz.get('focus').how === 'bridged' && fz.get('focus').via === '專注', 'formsOf: a Han substring inside a longer ZH query bridges to EN, via the substring')
+  ok(og.formsOf('x a b c d e y', t).has('五字'), 'formsOf: a 5-word EN bridge term inside the query bridges')
+  ok(!og.formsOf('a b c d e f', t).has('六字'), 'formsOf: EN n-grams stop at 5 words (a 6-word term is never looked up)')
+  ok(og.formsOf('一二三四五六七八九十甲乙', t).has('long') && !og.formsOf('一二三四五六七八九十甲乙丙', t).has('longer'), 'formsOf: Han substrings stop at 12 characters')
+  ok(og.formsOf('1234', t).has('數字') && og.formsOf('1234', t).size === 2, 'formsOf: a digit-only EN term bridges; a digit-only run is not a Han run')
+  const dup = og.formsOf('focus 專注', t)
+  ok(dup.get('專注').how === 'bridged' && dup.size === 3, 'formsOf: a form reached twice is kept once (first way in wins)')
+
+  // matchScore(): the "alias inside query" tier for Han aliases (no word bounds)
+  ok(og.matchScore('人類注意力閘規則', '注意力閘') === 45, 'matchScore: a Han alias inside a longer Han query = 45')
+  ok(og.matchScore('注意', '注意力閘') === 70, 'matchScore: a 2-char Han query inside an alias matches (70, short penalty)')
+
+  // search(): bridged form weight and df
+  const mk = (id, title, zh = []) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }] })
+  const bm = { version: 1, bridge: { 'focus': ['專注'], 'orphan': ['孤兒'] }, nodes: [mk('b1', 'Deep Focus'), mk('b2', 'Focus Mode'), mk('b3', 'Other', ['專注'])] }
+  const bs = og.search(bm, {}, '專注')
+  const bf = bs.forms.find(f => f.form === 'focus')
+  ok(bf && bf.df === 2 && Math.abs(bf.weight - 1 / (1 + Math.log10(3))) < 1e-3, 'search: a bridged form weighs 1/(1+log10(1+df)) by the nodes it names (df=2)')
+  ok(bs.results[0].id === 'b3' && bs.results[0].matched.how === 'direct', 'search: the direct ZH alias outranks EN nodes reached through the bridge')
+  ok(bs.results.filter(r => r.matched.how === 'bridged').length === 2, 'search: EN nodes reached through the bridge still come back, labelled bridged')
+  const orphan = og.search(bm, {}, '孤兒').forms.find(f => f.form === 'orphan')
+  ok(orphan && orphan.df === 0 && orphan.weight === 0.95, 'search: a bridged form naming no node is capped at weight 0.95, never above direct')
+
+  // withProvenance(): a file node at line 1 is named by its file name, not its first line
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'og-vault3-'))
+  fs.writeFileSync(path.join(vault, 'Quiet Hours.md'), '---\ntags: x\n---\n')
+  og.clearCache()
+  const wp = og.withProvenance({ results: [{ id: 'q', title: 'Quiet Hours', provenance: [{ file: 'Quiet Hours.md', line: 1 }, { file: 'Quiet Hours.md', line: 2 }, { file: 'Quiet Hours.md', line: 99 }] }] }, vault).results[0].provenance
+  ok(wp[0].stale === false && wp[0].text === '---', 'withProvenance: line 1 of a file named after the node is not stale, whatever the line says')
+  ok(wp[1].stale === 'line no longer names this node', 'withProvenance: the file-name fallback holds only for line 1')
+  ok(wp[2].text === '' && wp[2].stale === 'line no longer names this node' && /^[0-9a-f]{32}$/.test(wp[2].md5), 'withProvenance: a line past the end is empty and flagged stale, md5 still given')
+  fs.writeFileSync(path.join(vault, 'Long.md'), 'Long ' + 'x'.repeat(500) + '\n')
+  ok(og.withProvenance({ results: [{ id: 'l', title: 'Long', provenance: [{ file: 'Long.md', line: 1 }] }] }, vault).results[0].provenance[0].text.length === 240, 'withProvenance: source text is cut at 240 chars')
+
+  // buildRanks(): seeds are canon-tier locations of canon nodes only; files deduped; edges counted; missing files get no mtime
+  fs.writeFileSync(path.join(vault, 'C.md'), '[[M]] [[V]]')
+  fs.writeFileSync(path.join(vault, 'M.md'), '[[C]]')
+  fs.writeFileSync(path.join(vault, 'V.md'), '')
+  const node = (id, tier, locs) => ({ id, title: id, tier, aliases: { en: [], zh: [] }, primary: locs[0], locations: locs })
+  const rm = { version: 1, bridge: {}, signature: 'sig-x', nodes: [
+    node('c', 'canon', [{ file: 'C.md', line: 1, tier: 'canon' }, { file: 'M.md', line: 1, tier: 'mirror' }]),
+    node('v', 'vault', [{ file: 'V.md', line: 1, tier: 'canon' }, { file: 'C.md', line: 1, tier: 'canon' }]),
+    node('g', 'vault', [{ file: 'Gone.md', line: 1, tier: 'vault' }]),
+  ] }
+  const br = og.buildRanks(rm, vault)
+  ok(br.files === 4 && br.seeds === 1, 'buildRanks: files are deduped; only canon-tier locations of canon nodes seed TrustRank (got files=' + br.files + ' seeds=' + br.seeds + ')')
+  ok(br.edges === 3 && br.signature === 'sig-x', 'buildRanks: counts link edges and carries the map signature')
+  ok(br.authority['C.md'] === 1 && br.authority['V.md'] < br.authority['M.md'] + 1e-12 && br.authority['Gone.md'] < 1e-9, 'buildRanks: the seed file has top authority; an unlinked non-seed has ~0')
+  ok(!('Gone.md' in br.mtime) && br.mtime['C.md'] > 0, 'buildRanks: a missing file gets no mtime (freshness 0), present files do')
+
+  // B5: checkMap samples only the first 50 nodes, so a malformed node at #51 passes the contract
+  //     and search() then throws a TypeError from prepare() instead of the loud contract message.
+  const many = { version: 1, bridge: {}, nodes: Array.from({ length: 50 }, (_, i) => mk('m' + i, 'Item ' + i)).concat([{ id: 'bad', title: 'Bad' }]) }
+  let b5 = ''
+  try { og.search(many, {}, 'item') } catch (e) { b5 = e.constructor.name }
+  knownBug(og.checkMap(many).length === 0 && b5 === 'TypeError', 'B5 checkMap: only the first 50 nodes are checked; a malformed node #51 passes and search() crashes with TypeError')
+
+  // index.html: every data-i18n key the page uses has both languages, so a language switch never leaves stale text
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
+  const i18n = JSON.parse(/const I18N=(\{.*?\});\n/s.exec(html)[1])
+  const used = [...new Set([...html.matchAll(/data-i18n="([^"]+)"/g)].map(m => m[1]))]
+  const missing = used.filter(k => !(i18n[k] && i18n[k].en && i18n[k].zh))
+  ok(used.length > 0 && missing.length === 0, 'index.html: every data-i18n key has en and zh text (missing: ' + missing.join(',') + ')')
+  const langs = [...new Set([...html.matchAll(/data-lang="([^"]+)"/g)].map(m => m[1]))].sort()
+  ok(langs.join() === 'en,zh', 'index.html: the language toggle offers exactly en and zh')
+  ok(Object.values(i18n).every(v => typeof v.en === 'string' && typeof v.zh === 'string'), 'index.html: every I18N entry is an {en, zh} string pair')
+
+  og.clearCache()
+  fs.rmSync(vault, { recursive: true, force: true })
+}
+
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
