@@ -3,6 +3,7 @@
 // (4) bridged query forms and their specificity weight, (5) the acceptance test
 // (注意力閘 ≡ "attention gate" → same node), (6) provenance on every result, (7) the public page STATUS,
 // (8) freshness as its own signal, (9) per-map query tables, (10) the CLI reads the map, never rebuilds per query.
+// (11) coverage burn: key/matchScore tiers, link syntaxes, pagerank edge cases, search ordering, the ranks cache, known bugs.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -146,5 +147,141 @@ ok(og.prepare(JSON.parse(JSON.stringify(map))) !== og.prepare(map), 'a rebuilt m
   fs.rmSync(home, { recursive: true, force: true })
 }
 
+// --- (11) coverage burn 2026-12-14: seams the sections above reach only indirectly ---
+// known(): a bug found by this burn, reported, not fixed here (test files only). It logs while the
+// bug holds and does not fail CI; once product code is fixed it says so, and the check should
+// then move to ok().
+let known = 0
+function knownBug(bugHolds, name) { if (bugHolds) { known++; console.error('KNOWN-BUG ' + name) } else console.error('FIXED? ' + name + ' — promote to ok()') }
+{
+  // key(): the normalisation contract shared with the navigator
+  ok(og.key('Ｈｅｌｌｏ') === 'hello', 'key: NFKC folds full-width Latin and lowercases')
+  ok(og.key('🚀 Ship **Pipeline**') === 'ship pipeline', 'key: emoji and markdown marks become spaces, then collapse')
+  ok(og.key('注意力 閘') === '注意力閘' && og.key('gate 閘') === 'gate閘', 'key: spaces next to Han are removed')
+  ok(og.key(null) === '' && og.key(undefined) === '' && og.key(42) === '42', 'key: non-strings do not throw')
+
+  // matchScore(): the five match tiers
+  ok(og.matchScore('attention gate', 'attention gate') === 100, 'matchScore: exact = 100')
+  ok(og.matchScore('gate', 'attention gate') === 68, 'matchScore: whole-word inside alias = 70 minus a length penalty')
+  ok(og.matchScore('gat', 'attention gate') === 0, 'matchScore: Latin partial words do not match')
+  ok(og.matchScore('注意力', '注意力閘') === 70, 'matchScore: Han substring matches without word bounds')
+  ok(og.matchScore('the attention gate rule', 'attention gate') === 45, 'matchScore: alias inside a longer query = 45')
+  ok(og.matchScore('gate attention', 'the attention gate') === 40, 'matchScore: every content word present, any order = 40')
+  ok(og.matchScore('a', 'x a') > 0 && og.matchScore('gate', 'g') === 0, 'matchScore: an alias shorter than 2 chars never matches inside the query')
+  const pen = og.matchScore('gate', 'gate ' + 'x'.repeat(400))
+  ok(pen === 40, 'matchScore: the length penalty is capped at 30 (got ' + pen + ')')
+
+  // checkMap(): remaining contract branches
+  ok(og.checkMap({ version: 1, nodes: 'x', bridge: {} }).some(p => /nodes must be an array/.test(p)), 'contract rejects non-array nodes')
+  ok(og.checkMap({ version: 1, nodes: [] }).some(p => /bridge/.test(p)), 'contract rejects a missing bridge')
+  const okNode = map.nodes[0]
+  ok(og.checkMap({ version: 1, nodes: [{ ...okNode, primary: { file: 'x.md', line: 0 } }], bridge: {} }).some(p => /node shape/.test(p)), 'contract rejects primary.line < 1')
+
+  // linkGraph(): link syntaxes the fixture does not exercise
+  const os = require('os')
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'og-vault-'))
+  fs.mkdirSync(path.join(vault, 'sub'))
+  const w = (f, t) => fs.writeFileSync(path.join(vault, f), t)
+  w('A.md', '[[B|label]] [[B#Heading]] [[sub/C]] [[C.md]] [x](https://e.com/B.md) [y](mailto:B.md) [z](sub/Space%20Name.md) [bad](%E0%A4%A.md) [[A]] [self](A.md) [[Nope]]')
+  w('B.md', '[up](../A.md) [here](./A.md#top)')
+  w('sub/C.md', '[back](../A.md) [sib](Space%20Name.md)')
+  w('sub/Space Name.md', 'no links')
+  const vfiles = ['A.md', 'B.md', 'sub/C.md', 'sub/Space Name.md', 'missing.md']
+  const vg = og.linkGraph(vault, vfiles)
+  ok(vg.out.get('A.md').has('B.md'), 'linkGraph: [[B|label]] and [[B#Heading]] resolve to B.md')
+  ok(vg.out.get('A.md').has('sub/C.md'), 'linkGraph: [[C.md]] resolves by base name across folders')
+  ok(vg.out.get('A.md').has('sub/Space Name.md'), 'linkGraph: percent-encoded relative links are decoded')
+  ok(vg.out.get('A.md').size === 3, 'linkGraph: URL schemes, a malformed escape, self-links and unknown targets add no edge (got ' + [...vg.out.get('A.md')] + ')')
+  ok(vg.out.get('B.md').size === 1 && vg.out.get('B.md').has('A.md'), 'linkGraph: ./A.md#top resolves; ../A.md escaping the vault root adds no edge')
+  ok(vg.out.get('sub/C.md').has('A.md') && vg.out.get('sub/C.md').has('sub/Space Name.md'), 'linkGraph: ../ and sibling relative links resolve against the linking folder')
+  ok(vg.out.get('missing.md').size === 0, 'linkGraph: an unreadable file is skipped, not an error')
+  ok([...og.formsOf('[[x]]', og.bridgeTables({ bridge: {} })).keys()].join() === 'x', 'formsOf: markdown marks in a query are dropped')
+
+  // pagerank(): seeds that are not in the graph fall back to uniform teleport; dangling mass is kept
+  const dg = { files: ['a', 'b', 'c'], out: new Map([['a', new Set(['b'])], ['b', new Set()], ['c', new Set(['b'])]]) }
+  const ghost = og.pagerank(dg, { seeds: ['not-a-file'] })
+  const gsum = Object.values(ghost.rank).reduce((x, y) => x + y, 0)
+  ok(Math.abs(gsum - 1) < 1e-9 && ghost.authority.b === 1, 'pagerank: unknown seeds → uniform teleport, dangling node keeps mass, ranks sum to 1')
+  const seeded = og.pagerank(dg, { seeds: ['a'] })
+  ok(seeded.rank.c < 1e-9, 'pagerank: with a seed, a node nothing links to and that is not a seed gets ~0')
+
+  // search(): limit, tie-break, tier boost, locations cap, takeaway fallback
+  const mk = (id, title, extra = {}) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
+  const locs = n => Array.from({ length: n }, (_, i) => ({ file: 'f' + i + '.md', line: 1, tier: 'vault' }))
+  const sm = { version: 1, bridge: {}, nodes: [
+    mk('n2', 'Widget'), mk('n1', 'Widget'), mk('n3', 'Widget', { tier: 'canon' }),
+    mk('n4', 'Widget', { locations: locs(9) }), mk('n5', 'Other', { takeaway: 'mentions the widget once' }),
+  ] }
+  ok(og.checkMap(sm).length === 0, 'synthetic search map meets the contract')
+  const sr = og.search(sm, {}, 'widget', { now: 0 }).results
+  ok(sr[0].id === 'n3' && sr[0].signals.tier === 8, 'search: canon tier boost lifts an equal match to the top')
+  ok(sr[1].id === 'n4' && sr[1].signals.locations === og.W.locationsCap, 'search: mirror locations count, capped at locationsCap')
+  ok(sr[2].id === 'n1' && sr[3].id === 'n2', 'search: equal scores break ties by id, so results are stable')
+  ok(sr[4].id === 'n5' && sr[4].matched.how === 'direct+takeaway' && sr[4].signals.match === 15, 'search: a takeaway mention ranks last with match 15, labelled +takeaway')
+  ok(og.search(sm, {}, 'widget', { limit: 2 }).results.length === 2 && sr.every((r, i) => r.rank === i + 1), 'search: limit caps results; ranks are 1-based and contiguous')
+  ok(og.search(sm, null, 'widget').results.length === 5, 'search: missing ranks object is tolerated (authority/freshness 0)')
+
+  // Bugs found by this burn (reported, product code untouched):
+  // B1: formsOf splits Latin segments on [^a-z0-9' -], so an EN bridge term with an accented
+  //     letter ("café") is never looked up and never bridges, though key() keeps é.
+  const bt = og.bridgeTables({ bridge: { 'café': ['咖啡'] } })
+  knownBug(!og.formsOf('café', bt).has('咖啡'), 'B1 formsOf: EN bridge terms with non-ASCII letters (café → 咖啡) never bridge')
+  // B2: checkMap accepts a node with locations: [], but search() then scores it with
+  //     locations = -1 and returns it with empty provenance ("provenance on every result" breaks).
+  const empty = { version: 1, bridge: {}, nodes: [mk('e1', 'Lonely', { locations: [] })] }
+  const er = og.checkMap(empty).length === 0 && og.search(empty, {}, 'lonely').results[0]
+  knownBug(er && (er.signals.locations < 0 || er.provenance.length === 0), 'B2 search: a node with no locations passes the contract, scores locations=-1 and has no provenance')
+
+  // cli.open(): the ranks cache must be rebuilt when the map changes
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'og-home2-'))
+  const prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = home
+  const cli = require('./engine/cli.js')
+  const rf = path.join(home, 'ranks.json')
+  fs.writeFileSync(rf, JSON.stringify({ version: og.RANKS_VERSION, signature: map.signature, authority: { bogus: 1 }, mtime: {} }))
+  const c1 = cli.open({ nav: { VAULT: ROOT, read: () => ({ ...map, root: ROOT }), rebuild() {} } })
+  ok(c1.ranks.authority.bogus === 1, 'cli.open: a ranks cache with the same signature and version is reused, not rebuilt')
+  fs.writeFileSync(rf, JSON.stringify({ version: og.RANKS_VERSION - 1, signature: map.signature, authority: { bogus: 1 } }))
+  const c2 = cli.open({ nav: { VAULT: ROOT, read: () => ({ ...map, root: ROOT }), rebuild() {} } })
+  ok(!c2.ranks.authority.bogus && c2.ranks.version === og.RANKS_VERSION, 'cli.open: a ranks cache of another version is rebuilt')
+  const sameObj = { ...map, root: ROOT }
+  const navSame = { VAULT: ROOT, read: () => sameObj, rebuild() {} }
+  ok(cli.open({ nav: navSame }).ranks === cli.open({ nav: navSame }).ranks, 'cli.open: the same map object reuses in-process ranks')
+  let threw = ''
+  try { cli.open({ nav: { VAULT: '/nowhere', read: () => null, rebuild() {} } }) } catch (e) { threw = e.message }
+  ok(/produced no map/.test(threw), 'cli.open: a navigator that yields no map fails loudly')
+  // B3: a map without a signature (checkMap does not require one) matches any cached ranks.json
+  //     that also lacks one (undefined === undefined), so ranks never rebuild when the vault changes.
+  fs.writeFileSync(rf, JSON.stringify({ version: og.RANKS_VERSION, authority: { stale: 1 }, mtime: {} }))
+  const unsigned = { ...map, root: ROOT }; delete unsigned.signature
+  const c3 = cli.open({ nav: { VAULT: ROOT, read: () => unsigned, rebuild() {} } })
+  knownBug(og.checkMap(unsigned).length === 0 && c3.ranks.authority.stale === 1, 'B3 cli.open: an unsigned map reuses any unsigned ranks.json forever (stale authority)')
+
+  // cli.navigatorPath(): env override and loud failure
+  const prevNav = process.env.OPENGOOGLE_NAVIGATOR
+  process.env.OPENGOOGLE_NAVIGATOR = rf
+  ok(cli.navigatorPath() === rf, 'navigatorPath: OPENGOOGLE_NAVIGATOR wins when the file exists')
+  if (prevNav === undefined) delete process.env.OPENGOOGLE_NAVIGATOR; else process.env.OPENGOOGLE_NAVIGATOR = prevNav
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+
+  // B4: withProvenance caches md5 + lines per file for the life of the process, so in a
+  //     long-running host (the board's /api/canon/search) an edited file keeps its old md5 and
+  //     a moved line is never flagged stale, unless the host calls clearCache().
+  og.clearCache()
+  w('P.md', 'Title Line\n')
+  const pv = () => og.withProvenance({ results: [{ id: 'p', title: 'Title Line', provenance: [{ file: 'P.md', line: 1 }] }] }, vault).results[0].provenance[0]
+  const before = pv()
+  w('P.md', 'something else entirely\n')
+  const after = pv()
+  knownBug(after.md5 === before.md5 && after.stale === false, 'B4 withProvenance: file edits are invisible until clearCache() (stale md5, stale line not flagged)')
+  og.clearCache()
+  const fresh = pv()
+  ok(fresh.md5 !== before.md5 && fresh.stale === 'line no longer names this node', 'withProvenance: after clearCache() an edited line is flagged stale')
+
+  fs.rmSync(vault, { recursive: true, force: true })
+  fs.rmSync(home, { recursive: true, force: true })
+}
+
+if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
