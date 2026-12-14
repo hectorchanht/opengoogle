@@ -4,6 +4,7 @@
 // (注意力閘 ≡ "attention gate" → same node), (6) provenance on every result, (7) the public page STATUS,
 // (8) freshness as its own signal, (9) per-map query tables, (10) the CLI reads the map, never rebuilds per query.
 // (11) coverage burn: key/matchScore tiers, link syntaxes, pagerank edge cases, search ordering, the ranks cache, known bugs.
+// (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -641,6 +642,63 @@ process.exit(${code})`
   ok(unknown.textContent === 'keep', 'setLang: an element with an unknown key keeps its text')
   en.onclick && en.onclick()
   ok(doc.documentElement.lang === 'en' && txt.textContent === i18n[k0].en, 'setLang: en switches back')
+}
+
+// --- (16) coverage burn 6, 2026-12-14: path-style wikilinks, link-graph ambiguity, pagerank params,
+// corrupt ranks cache, matchScore stop words, tier boosts ---
+{
+  const os = require('os')
+  // linkGraph: Obsidian path-style wikilinks ([[Folder/Note]]), embeds, duplicate basenames
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'og-vault6-'))
+  const w = (f, t) => { fs.mkdirSync(path.dirname(path.join(vault, f)), { recursive: true }); fs.writeFileSync(path.join(vault, f), t) }
+  w('A.md', 'see [[Sub/Target]] and [[📜 Canon/PIN.md]]\n')
+  w('Sub/Target.md', 'x\n')
+  w('📜 Canon/PIN.md', 'x\n')
+  w('E.md', '![[Target]]\n')
+  w('one/Dup.md', 'x\n'); w('two/Dup.md', 'x\n'); w('D.md', '[[Dup]]\n')
+  const lg = og.linkGraph(vault, ['A.md', 'Sub/Target.md', '📜 Canon/PIN.md', 'E.md', 'one/Dup.md', 'two/Dup.md', 'D.md'])
+  ok(lg.out.get('E.md').has('Sub/Target.md'), 'linkGraph: an embed ![[Target]] counts as a link')
+  ok(lg.out.get('D.md').has('one/Dup.md') && !lg.out.get('D.md').has('two/Dup.md'), 'linkGraph: an ambiguous basename resolves to the first file in list order')
+  knownBug(!lg.out.get('A.md').has('Sub/Target.md'), 'B9 linkGraph: a path-style wikilink [[Sub/Target]] is dropped (resolved by key of the whole path, not the basename)')
+  knownBug(!lg.out.get('A.md').has('📜 Canon/PIN.md'), 'B9 linkGraph: [[📜 Canon/PIN.md]] (a form the real vault uses for canon seeds) adds no edge')
+
+  // pagerank: d and maxIter are honoured
+  const chain = { files: ['a', 'b', 'c'], out: new Map([['a', new Set(['b'])], ['b', new Set(['c'])], ['c', new Set()]]) }
+  const d0 = og.pagerank(chain, { seeds: ['a'], d: 0 })
+  ok(d0.rank.a === 1 && d0.rank.b === 0 && d0.rank.c === 0, 'pagerank: d=0 → rank is the teleport vector (all on the seed)')
+  const capped = og.pagerank(chain, { maxIter: 1 })
+  ok(capped.iterations === 1, 'pagerank: maxIter caps the iterations reported')
+  const pr2 = og.pagerank(chain)
+  ok(Math.abs(Object.values(pr2.rank).reduce((x, y) => x + y, 0) - 1) < 1e-9 && pr2.authority.c === 1, 'pagerank: a chain with a dangling sink sums to 1 and the sink holds top authority')
+  const ghost = og.pagerank({ files: ['a'], out: new Map([['a', new Set(['nowhere'])]]) })
+  ok(Math.abs(ghost.rank.a - 1) < 1e-9, 'pagerank: an edge to a file outside the graph is ignored (treated as dangling)')
+
+  // cli.open: a corrupt ranks.json is rebuilt, a nested home is created, no .tmp is left
+  const home = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'og-home6-')), 'deep', 'er')
+  const prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = home
+  const cli = require('./engine/cli.js')
+  const m1 = { ...map, root: ROOT }
+  cli.open({ nav: { VAULT: ROOT, read: () => m1, rebuild() {} } })
+  const rf = path.join(home, 'ranks.json')
+  ok(fs.existsSync(rf) && !fs.existsSync(rf + '.tmp'), 'cli.open: a missing nested OPENGOOGLE_HOME is created; the write leaves no .tmp')
+  fs.writeFileSync(rf, '{not json')
+  const m2 = { ...map, root: ROOT }
+  const c = cli.open({ nav: { VAULT: ROOT, read: () => m2, rebuild() {} } })
+  ok(c.ranks.version === og.RANKS_VERSION && JSON.parse(fs.readFileSync(rf, 'utf8')).version === og.RANKS_VERSION, 'cli.open: a corrupt ranks.json is rebuilt, not a crash')
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+
+  // matchScore 40-tier: stop words and ≤2-char words do not count as content words
+  ok(og.matchScore('gate of the human', 'human attention gate') === 40, 'matchScore: stop words are ignored in the all-words tier')
+  ok(og.matchScore('ai gate', 'human attention gate') === 0, 'matchScore: a ≤2-char word leaves one content word → no all-words match')
+  ok(og.matchScore('gate human', 'human attention gate') === 40, 'matchScore: word order does not matter in the all-words tier')
+
+  // search: tier boosts (canon 8, mirror 4, vault 0, unknown 0)
+  const tm = { version: 1, bridge: {}, nodes: ['canon', 'mirror', 'vault', 'weird'].map(t => ({ id: t, title: 'Zeta', tier: t, aliases: { en: ['zeta'], zh: [] }, primary: { file: t + '.md', line: 1 }, locations: [{ file: t + '.md', line: 1, tier: t }] })) }
+  const tr = og.search(tm, null, 'zeta').results
+  const tb = Object.fromEntries(tr.map(r => [r.id, r.signals.tier]))
+  ok(tb.canon === 8 && tb.mirror === 4 && tb.vault === 0 && tb.weird === 0, 'search: tier boost canon 8 / mirror 4 / vault 0 / unknown 0')
+  ok(tr.map(r => r.id).join() === 'canon,mirror,vault,weird', 'search: equal matches order by tier, then id')
 }
 
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
