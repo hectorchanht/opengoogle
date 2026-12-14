@@ -479,6 +479,170 @@ process.exit(${code})`
   ok(empty.forms.length === 0 && empty.results.length === 0, 'search: a punctuation/emoji-only query returns nothing, not every node')
 }
 
+// --- (15) coverage burn 5, 2026-12-14: mixed-language queries, prepare() cache, page scripts, test-live skip ---
+{
+  const os = require('os')
+  const vm = require('vm')
+  const { spawnSync } = require('child_process')
+  const mk = (id, title, zh = []) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }] })
+
+  // B7: key() removes the space between Latin and Han ("deploy gate 注意力" → "deploy gate注意力"), and the
+  //     direct form then has Han in it, so matchScore() never word-matches its Latin part. A mixed query
+  //     loses every direct Latin hit; only bridged forms remain. Canon queries mix EN and 中文 all the time.
+  const wm = { version: 1, bridge: {}, nodes: [mk('w', 'Widget')] }
+  ok(og.search(wm, null, 'widget').results.length === 1, 'search: a plain Latin query finds its node (baseline for B7)')
+  ok(og.search(wm, null, '說明').results.length === 0, 'search: an unrelated Han word alone finds nothing')
+  const mixed = og.search(wm, null, 'widget 說明').results.length + og.search(wm, null, '說明 widget').results.length
+  knownBug(mixed === 0, 'B7 search: a mixed EN+中文 query ("widget 說明") drops the direct Latin match (key() glues Latin to Han)')
+  const fx = og.search(map, null, '注意力 deploy gate').results
+  const dg = fx.find(r => r.title.startsWith('Deploy gate'))
+  knownBug(!fx[0].title.startsWith('Deploy gate') && (!dg || dg.matched.how !== 'direct'), 'B7 fixture: "注意力 deploy gate" does not match the Deploy gate node directly, though "deploy gate" ranks it first (top: ' + fx[0].title + ')')
+
+  // B8: prepare() caches names per map object; a host that edits map.nodes in place (push a node) keeps the
+  //     old names array, and search() then crashes with TypeError instead of seeing the new node.
+  const pm = { version: 1, bridge: {}, nodes: [mk('a', 'Alpha')] }
+  og.search(pm, null, 'alpha')
+  pm.nodes.push(mk('z', 'Zebra'))
+  let b8 = ''
+  try { og.search(pm, null, 'zebra') } catch (e) { b8 = e.constructor.name }
+  knownBug(b8 === 'TypeError', 'B8 prepare: a map edited in place after its first search crashes search() with TypeError (stale cached names)')
+  ok(og.search({ ...pm, nodes: [...pm.nodes] }, null, 'zebra').results[0].id === 'z', 'search: a copied map sees the added node (the supported way to change a map)')
+
+  // cli.run(): default limit is 8
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'og-home5-'))
+  const prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = home
+  const cli = require('./engine/cli.js')
+  const many = { ...map, root: ROOT }
+  const navMany = { VAULT: ROOT, read: () => many, rebuild() {} }
+  const full = og.search(many, null, 'gate', { limit: 100 }).results.length
+  const r8 = cli.run('gate', { nav: navMany })
+  ok(full > 8 ? r8.results.length === 8 : r8.results.length === full, 'cli.run: returns at most 8 results by default (' + r8.results.length + ' of ' + full + ')')
+  ok(cli.run('gate', { nav: navMany, limit: 2 }).results.length === 2, 'cli.run: limit is passed through')
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+  fs.rmSync(home, { recursive: true, force: true })
+
+  // test-live.js: with no navigator it must exit 2 and say SKIP, never pass silently
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-live-'))
+  const live = spawnSync(process.execPath, [path.join(__dirname, 'test-live.js')],
+    { encoding: 'utf8', env: { ...process.env, HOME: tmp, OPENGOOGLE_NAVIGATOR: path.join(tmp, 'missing.js'), OPENGOOGLE_HOME: path.join(tmp, 'h') } })
+  ok(live.status === 2 && /SKIP \(cannot run here\)/.test(live.stderr) && !/passed/.test(live.stdout), 'test-live.js: no navigator → exit 2 with SKIP, no pass count')
+  fs.rmSync(tmp, { recursive: true, force: true })
+
+  // index.html scripts, run in a vm against a stub browser (no network: sendBeacon/fetch are captured).
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])
+  ok(scripts.length === 2, 'index.html: two inline scripts (i18n, analytics)')
+  function browser({ dnt = '0', ls = {}, width = 1280, beacon = true } = {}) {
+    const store = { ...ls }, sent = [], listeners = {}, docListeners = {}, els = []
+    const on = t => (k, fn) => { (t[k] = t[k] || []).push(fn) }
+    class Blob { constructor(parts) { this.text = parts.join('') } }
+    const ctx = {
+      innerWidth: width,
+      localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } },
+      addEventListener: on(listeners),
+      Blob, URL, JSON, Math, Date, String, Object, parseInt, setInterval: () => 1, clearInterval() {},
+      crypto: { randomUUID: () => 'uuid-' + (sent.length + Math.random()).toString(36) },
+      navigator: { doNotTrack: dnt, sendBeacon: beacon ? (url, blob) => { sent.push({ url, body: JSON.parse(blob.text) }); return true } : undefined },
+      fetch: (url, o) => { sent.push({ url, body: JSON.parse(o.body), fetch: true }); return { catch() {} } },
+      location: { pathname: '/', href: 'https://dawnstudio.app/opengoogle/', origin: 'https://dawnstudio.app', host: 'dawnstudio.app' },
+      document: { documentElement: { lang: 'en' }, addEventListener: on(docListeners), querySelectorAll: () => els, visibilityState: 'visible' },
+    }
+    ctx.window = ctx // in a browser, window is the global object
+    vm.createContext(ctx)
+    vm.runInContext(scripts[1], ctx)
+    const events = () => sent.flatMap(s => s.body.batch)
+    return { ctx, store, sent, events, listeners, docListeners, DA: ctx.DA }
+  }
+
+  // privacy guardrails on every event
+  const b = browser()
+  b.DA.track('cta_click', { cta_id: 'x', $ip: '1.2.3.4', $set: { email: 'a@b.co' } })
+  b.DA.flush()
+  const evs = b.events()
+  ok(evs.length === 3 && evs.map(e => e.event).join() === 'session_start,pageview,cta_click', 'analytics: init sends session_start, pageview, then tracked events (' + evs.map(e => e.event) + ')')
+  ok(evs.every(e => e.properties.$ip === '0.0.0.0' && e.properties.$geoip_disable === true && e.properties.$process_person_profile === false), 'analytics: every event masks IP, disables geoip and person profiles')
+  const cta = evs[2].properties
+  ok(cta.cta_id === 'x' && cta.$ip === '0.0.0.0' && !('$set' in cta), 'analytics: caller props cannot set $-prefixed keys ($ip, $set)')
+  ok(b.sent[0].url === 'https://us.i.posthog.com/batch/' && evs.every(e => e.distinct_id === b.store['dawn-anon-id']), 'analytics: batches go to the PostHog batch endpoint under the stored anon id')
+  const mob = browser({ width: 600 }); mob.DA.flush()
+  ok(evs[0].properties.platform === 'desktop' && mob.events()[0].properties.platform === 'mobile' && evs[0].properties.game === 'opengoogle', 'analytics: events carry game and a width-bucketed platform')
+
+  // opt-out paths: DNT, stored opt-out, setOptOut
+  const dnt = browser({ dnt: '1' })
+  dnt.DA.track('x', {}); dnt.DA.flush()
+  ok(dnt.sent.length === 0 && !('dawn-anon-id' in dnt.store), 'analytics: Do Not Track → nothing sent, no anon id stored')
+  const off = browser({ ls: { 'dawn-analytics-off': '1' } })
+  off.DA.track('x', {}); off.DA.flush()
+  ok(off.sent.length === 0, 'analytics: a stored opt-out → nothing sent')
+  const so = browser()
+  so.DA.setOptOut(true)
+  const n = so.sent.length
+  so.DA.track('after', {}); so.DA.flush()
+  ok(so.sent.length === n && so.store['dawn-analytics-off'] === '1' && !('dawn-anon-id' in so.store), 'analytics: setOptOut stops sending, stores the flag and forgets the anon id')
+  ok(so.events().some(e => e.event === 'analytics_optout'), 'analytics: the opt-out itself is the last event sent')
+
+  // returning visitor, session end, error scrubbing, error cap
+  const DAYMS = 86400000
+  const ret = browser({ ls: { 'dawn-anon-id': 'old-id', 'dawn-last-visit': String(Date.now() - 3 * DAYMS) } })
+  ret.DA.flush()
+  const rv = ret.events().find(e => e.event === 'return_visit')
+  ok(rv && rv.properties.days_since_last === 3 && rv.distinct_id === 'old-id' && rv.properties.is_returning === true, 'analytics: a returning visitor keeps their id and reports days since last visit')
+  ret.listeners.pagehide[0]()
+  const end = ret.events().find(e => e.event === 'session_end')
+  ok(end && end.properties.duration_bucket === '<60', 'analytics: pagehide flushes session_end with a duration bucket')
+  const er = browser()
+  er.listeners.error[0]({ message: 'Uncaught SyntaxError: Unexpected token "secret-typed" for joe@example.com at https://x.io/a?token=abc order 1234567', filename: 'https://dawnstudio.app/opengoogle/app.js?v=9#h', lineno: 3, colno: 4 })
+  const ee = er.events().find(e => e.event === 'error')
+  ok(ee && !/secret-typed|joe@|token=|1234567|Uncaught/.test(ee.properties.message) && /\[email\]/.test(ee.properties.message), 'analytics: error messages lose quoted text, emails, URL queries and long numbers (' + (ee && ee.properties.message) + ')')
+  ok(ee && ee.properties.source === '/opengoogle/app.js', 'analytics: same-origin error source is a path, no query or fragment')
+  for (let i = 0; i < 9; i++) er.listeners.error[0]({ message: 'boom ' + i, filename: '', lineno: i })
+  er.listeners.error[0]({ message: 'boom 0', filename: '', lineno: 0 })
+  ok(er.events().filter(e => e.event === 'error').length === 5, 'analytics: at most 5 error events per page load')
+  er.listeners.error[0]({ message: '', filename: 'img.png' })
+  ok(er.events().filter(e => e.event === 'error').length === 5, 'analytics: a bare resource Event is not reported as an error')
+  const rj = browser()
+  rj.listeners.unhandledrejection[0]({ reason: 42 })
+  ok(rj.events().some(e => e.event === 'error' && e.properties.error_kind === 'rejection' && e.properties.message === 'non-error rejection'), 'analytics: a non-Error rejection is reported without its value')
+
+  // outbound and cta clicks: the destination host only
+  const ck = browser()
+  const click = target => ck.docListeners.click[0]({ target })
+  const anchor = href => ({ getAttribute: () => null, parentNode: null, closest: () => ({ href }) })
+  click(anchor('https://github.com/hectorchanht/opengoogle?q=secret'))
+  click(anchor('/opengoogle/#status'))
+  click({ getAttribute: k => (k === 'data-cta' ? 'hero' : null), parentNode: null, closest: () => null })
+  ck.DA.flush()
+  const out = ck.events().filter(e => e.event === 'outbound')
+  ok(out.length === 1 && out[0].properties.dest === 'github.com', 'analytics: an outbound link reports its host only; a same-site link is not outbound')
+  ok(ck.events().some(e => e.event === 'cta_click' && e.properties.cta_id === 'hero'), 'analytics: a data-cta click is tracked by its id')
+
+  // resetId: a new id afterwards; fetch fallback when sendBeacon is missing
+  const rs = browser()
+  const oldId = rs.store['dawn-anon-id']
+  const newId = rs.DA.resetId()
+  ok(newId && newId !== oldId && rs.store['dawn-anon-id'] === newId, 'analytics: resetId stores and returns a new anon id')
+  const fb = browser({ beacon: false })
+  fb.DA.flush()
+  ok(fb.sent.length === 1 && fb.sent[0].fetch, 'analytics: without sendBeacon events go out via fetch')
+
+  // setLang (script 1): switches every data-i18n element and the toggle's aria-pressed
+  const i18n = JSON.parse(/const I18N=(\{.*?\});\n/s.exec(html)[1])
+  const k0 = Object.keys(i18n)[0]
+  const el = (attrs) => ({ attrs, textContent: '', getAttribute(k) { return this.attrs[k] }, setAttribute(k, v) { this.attrs[k] = v }, addEventListener(t, fn) { this.onclick = fn } })
+  const txt = el({ 'data-i18n': k0 }), en = el({ 'data-lang': 'en' }), zh = el({ 'data-lang': 'zh' }), unknown = el({ 'data-i18n': 'no-such-key' })
+  unknown.textContent = 'keep'
+  const doc = { documentElement: { lang: '' }, querySelectorAll: s => (s === '[data-i18n]' ? [txt, unknown] : s === '[data-lang]' ? [en, zh] : []) }
+  const lctx = vm.createContext({ document: doc, localStorage: { getItem: () => null, setItem() {} }, navigator: { language: 'en' }, JSON })
+  try { vm.runInContext(scripts[0], lctx) } catch (e) {}
+  zh.onclick && zh.onclick()
+  ok(doc.documentElement.lang === 'zh-Hant' && txt.textContent === i18n[k0].zh, 'setLang: zh sets lang=zh-Hant and swaps every data-i18n text')
+  ok(zh.attrs['aria-pressed'] === 'true' && en.attrs['aria-pressed'] === 'false', 'setLang: the pressed state follows the chosen language')
+  ok(unknown.textContent === 'keep', 'setLang: an element with an unknown key keeps its text')
+  en.onclick && en.onclick()
+  ok(doc.documentElement.lang === 'en' && txt.textContent === i18n[k0].en, 'setLang: en switches back')
+}
+
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
