@@ -414,6 +414,71 @@ module.exports = { VAULT: map.root, read: () => map, rebuild() { fs.appendFileSy
   fs.rmSync(vault, { recursive: true, force: true })
 }
 
+// --- (14) coverage burn 4: scripts/dawn-chrome.mjs (the CI gate wrapper) offline, with fetch stubbed ---
+// The wrapper fetches the shared component and runs it; its job is "never a silent pass". A preload
+// replaces fetch, so these runs need no network and never touch dawnstudio.app.
+{
+  const os = require('os')
+  const { spawnSync } = require('child_process')
+  const { pathToFileURL } = require('url')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-chrome-'))
+  const preload = path.join(tmp, 'stub-fetch.mjs')
+  fs.writeFileSync(preload, `import fs from 'node:fs'
+globalThis.fetch = async (url, opts) => {
+  fs.writeFileSync(process.env.STUB_LOG, JSON.stringify({ url: String(url), headers: (opts && opts.headers) || {} }))
+  if (process.env.STUB_MODE === 'reject') throw new Error('network down')
+  const status = Number(process.env.STUB_STATUS || 200)
+  return { ok: status < 400, status, text: async () => process.env.STUB_BODY || '' }
+}
+`)
+  const script = path.join(__dirname, 'scripts', 'dawn-chrome.mjs')
+  const log = path.join(tmp, 'fetch.json'), seen = path.join(tmp, 'seen.json')
+  // the stub component records its own path and argv, then behaves as told
+  const comp = (out, code) => `import fs from 'node:fs'
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ self: process.argv[1], args: process.argv.slice(2) }))
+${out}
+process.exit(${code})`
+  const runChrome = (args, env) => spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, script, ...args],
+    { encoding: 'utf8', env: { ...process.env, STUB_LOG: log, ...env } })
+
+  const okRun = runChrome(['check'], { STUB_BODY: comp("console.log('dawn-chrome: OK (2 files)')", 0) })
+  const okSeen = JSON.parse(fs.readFileSync(seen, 'utf8'))
+  ok(okRun.status === 0 && /dawn-chrome: OK \(2 files\)/.test(okRun.stdout), 'dawn-chrome: component OK → exit 0, its stdout passed through')
+  ok(okSeen.args[0] === 'check' && okSeen.args[1] === __dirname, 'dawn-chrome: component runs as `<cmd> <repo root>` (' + okSeen.args.join(' ') + ')')
+  ok(!fs.existsSync(okSeen.self), 'dawn-chrome: the fetched component and its temp dir are removed after the run')
+  const fl = JSON.parse(fs.readFileSync(log, 'utf8'))
+  ok(fl.url === 'https://dawnstudio.app/lib/dawn-chrome/v1/dawn-chrome.mjs' && fl.headers['cache-control'] === 'no-cache',
+    'dawn-chrome: fetches the v1 component uncached (a canon change is seen at once)')
+  ok(!/@|mail/i.test(JSON.stringify(fl.headers)), 'dawn-chrome: request headers carry no personal detail')
+
+  const silent = runChrome(['check'], { STUB_BODY: comp("console.log('nothing to say')", 0) })
+  ok(silent.status === 1 && /component did not run/.test(silent.stderr), 'dawn-chrome: check exit 0 without "dawn-chrome: OK" is a failure, never a silent pass')
+  const defCmd = runChrome([], { STUB_BODY: comp('', 0) })
+  ok(defCmd.status === 1 && JSON.parse(fs.readFileSync(seen, 'utf8')).args[0] === 'check', 'dawn-chrome: no argument means check (and the OK guard applies)')
+  const sync = runChrome(['sync'], { STUB_BODY: comp("console.log('wrote 2 files')", 0) })
+  ok(sync.status === 0 && /wrote 2 files/.test(sync.stdout), 'dawn-chrome: sync needs no OK line; exit 0 passes')
+  const drift = runChrome(['check'], { STUB_BODY: comp("console.error('dawn-chrome: index.html header drifted')", 3) })
+  ok(drift.status === 3 && /header drifted/.test(drift.stderr), 'dawn-chrome: the component exit code and stderr pass through (drift fails CI)')
+  const http = runChrome(['check'], { STUB_STATUS: '503' })
+  ok(http.status === 1 && /cannot fetch .*HTTP 503/.test(http.stderr), 'dawn-chrome: an HTTP error fetching the component fails loudly with the status')
+  const down = runChrome(['check'], { STUB_MODE: 'reject' })
+  ok(down.status !== 0 && /network down/.test(down.stderr), 'dawn-chrome: a network failure exits non-zero (exit ' + down.status + ')')
+  // B6: the repo root comes from new URL(import.meta.url).pathname, which stays percent-encoded,
+  //     so a checkout under a folder with a space (or non-ASCII) hands the component a path that does not exist.
+  const spaced = path.join(tmp, 'my repo')
+  fs.mkdirSync(path.join(spaced, 'scripts'), { recursive: true })
+  fs.copyFileSync(script, path.join(spaced, 'scripts', 'dawn-chrome.mjs'))
+  spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(spaced, 'scripts', 'dawn-chrome.mjs'), 'check'],
+    { encoding: 'utf8', env: { ...process.env, STUB_LOG: log, STUB_BODY: comp("console.log('dawn-chrome: OK')", 0) } })
+  const spacedRoot = JSON.parse(fs.readFileSync(seen, 'utf8')).args[1]
+  knownBug(spacedRoot !== spaced && !fs.existsSync(spacedRoot), 'B6 dawn-chrome.mjs: a repo path with a space reaches the component percent-encoded (' + spacedRoot + ')')
+  fs.rmSync(tmp, { recursive: true, force: true })
+
+  // search(): a query that normalises to nothing (punctuation, emoji) returns no forms and no results
+  const empty = og.search(map, null, ' ?!… 🙂 ')
+  ok(empty.forms.length === 0 && empty.results.length === 0, 'search: a punctuation/emoji-only query returns nothing, not every node')
+}
+
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
