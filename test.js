@@ -5,6 +5,7 @@
 // (8) freshness as its own signal, (9) per-map query tables, (10) the CLI reads the map, never rebuilds per query.
 // (11) coverage burn: key/matchScore tiers, link syntaxes, pagerank edge cases, search ordering, the ranks cache, known bugs.
 // (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
+// (17) coverage burn 7: STALE output, default navigator path, ranks-cache write failures (B10), contract holes (B11), link syntaxes (B12), emoji titles (B13).
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -699,6 +700,99 @@ process.exit(${code})`
   const tb = Object.fromEntries(tr.map(r => [r.id, r.signals.tier]))
   ok(tb.canon === 8 && tb.mirror === 4 && tb.vault === 0 && tb.weird === 0, 'search: tier boost canon 8 / mirror 4 / vault 0 / unknown 0')
   ok(tr.map(r => r.id).join() === 'canon,mirror,vault,weird', 'search: equal matches order by tier, then id')
+}
+
+// --- (17) coverage burn 7, 2026-12-21: STALE output, default navigator path, ranks-cache write failures,
+// contract holes, link syntaxes, a killed chrome component ---
+{
+  const os = require('os')
+  const { spawnSync } = require('child_process')
+  const { pathToFileURL } = require('url')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-b7-'))
+  const node = (id, title, file, line) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file, line }, locations: [{ file, line, tier: 'vault' }] })
+  const thrown = f => { try { f(); return null } catch (e) { return e } }
+
+  // The plain CLI output must say STALE: it is the only warning a terminal reader gets.
+  // The navigator is found through HOME, as on Dawn's machine, with OPENGOOGLE_NAVIGATOR unset.
+  const vault = path.join(tmp, 'vault'), fakeHome = path.join(tmp, 'user')
+  fs.mkdirSync(vault); fs.mkdirSync(path.join(fakeHome, 'agent-board'), { recursive: true })
+  fs.writeFileSync(path.join(vault, 'moved.md'), 'intro\nsomething else now\n')
+  fs.writeFileSync(path.join(vault, 'kept.md'), 'intro\nWidget kept\n')
+  const staleMap = { version: 1, signature: 'b7', root: vault, builtAt: 0, bridge: {},
+    nodes: [node('m', 'Widget moved', 'moved.md', 2), node('g', 'Widget gone', 'gone.md', 1), node('k', 'Widget kept', 'kept.md', 2)] }
+  const navFile = path.join(fakeHome, 'agent-board', 'navigator.js')
+  fs.writeFileSync(navFile, 'module.exports = { VAULT: ' + JSON.stringify(vault) + ', read: () => (' + JSON.stringify(staleMap) + '), rebuild() {} }')
+  const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }
+  delete env.OPENGOOGLE_NAVIGATOR; delete env.OPENGOOGLE_HOME
+  const cliRun = (...args) => spawnSync(process.execPath, [path.join(__dirname, 'engine', 'cli.js'), ...args], { env, encoding: 'utf8' })
+  const out = cliRun('widget')
+  const lineOf = f => out.stdout.split('\n').find(l => l.includes(f + ':')) || ''
+  ok(out.status === 0 && /STALE: line no longer names this node$/.test(lineOf('moved.md')), 'cli main: plain output marks a moved line STALE with the reason')
+  ok(/md5=null {2}STALE: file missing$/.test(lineOf('gone.md')), 'cli main: plain output marks a missing file STALE')
+  ok(lineOf('kept.md') && !/STALE/.test(lineOf('kept.md')), 'cli main: a line that still names its node is not marked')
+  const st = cliRun('--status')
+  ok(st.status === 0 && JSON.parse(st.stdout).navigator === navFile, 'navigatorPath: without OPENGOOGLE_NAVIGATOR the CLI finds ~/agent-board/navigator.js')
+  ok(fs.existsSync(path.join(fakeHome, '.opengoogle', 'ranks.json')), 'cli.open: without OPENGOOGLE_HOME ranks are cached in ~/.opengoogle')
+
+  // cli.run: `now` reaches the freshness signal
+  const cli = require('./engine/cli.js')
+  const prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = path.join(tmp, 'home')
+  const nav = { VAULT: vault, read: () => staleMap, rebuild() {} }
+  const freshAt = now => cli.run('widget kept', { nav, now }).results.find(r => r.id === 'k').signals.freshness
+  const mt = cli.open({ nav }).ranks.mtime['kept.md']
+  ok(freshAt(mt) === og.W.freshness && freshAt(mt + og.W.halfLifeDays * 86400000) === og.W.freshness / 2, 'cli.run: now is passed through to the freshness signal')
+
+  // B10: the ranks cache is only an optimisation, but a cache that cannot be written loses the answer.
+  const asFile = path.join(tmp, 'home-is-a-file')
+  fs.writeFileSync(asFile, '')
+  process.env.OPENGOOGLE_HOME = asFile
+  const wErr = thrown(() => cli.run('widget', { nav: { ...nav, read: () => ({ ...staleMap, signature: 'b10' }) } }))
+  knownBug(wErr && /EEXIST|ENOTDIR/.test(wErr.code), 'B10 cli.open: an unwritable ranks cache fails the whole query (' + (wErr && wErr.code) + '), though the ranks are already in memory')
+  // B10, second way in: every process writes the same ranks.json.tmp. Replay the interleaving where
+  // another process renames that file away between our write and our rename.
+  process.env.OPENGOOGLE_HOME = path.join(tmp, 'race')
+  const realRename = fs.renameSync
+  let rErr
+  fs.renameSync = (a, b) => { realRename(a, b); return realRename(a, b) }
+  try { rErr = thrown(() => cli.run('widget', { nav: { ...nav, read: () => ({ ...staleMap, signature: 'b10-race' }) } })) } finally { fs.renameSync = realRename }
+  knownBug(rErr && rErr.code === 'ENOENT', 'B10 cli.open: two processes rebuilding ranks at once share one ranks.json.tmp; the slower one crashes (' + (rErr && rErr.code) + ')')
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+
+  // B11: checkMap promises a list of problems; on these shapes it throws, or passes a map that crashes search().
+  const nullNode = thrown(() => og.checkMap({ version: 1, bridge: {}, nodes: [null] }))
+  knownBug(nullNode instanceof TypeError, 'B11 checkMap: a null node throws TypeError instead of being reported')
+  const objNodes = thrown(() => og.checkMap({ version: 1, bridge: {}, nodes: {} }))
+  knownBug(objNodes instanceof TypeError, 'B11 checkMap: nodes as an object throws TypeError before "must be an array" is returned')
+  const badBridge = { version: 1, bridge: { gate: null }, nodes: [] }
+  knownBug(og.checkMap(badBridge).length === 0 && thrown(() => og.search(badBridge, {}, 'x')) instanceof TypeError, 'B11 checkMap: a bridge term whose value is not a list passes the contract, then search() throws TypeError')
+
+  // B12: Markdown links the graph does not see
+  fs.writeFileSync(path.join(vault, 'L.md'), '[a](kept.md "a title")\n')
+  fs.writeFileSync(path.join(vault, 'S.md'), '[b](<two words.md>)\n')
+  fs.writeFileSync(path.join(vault, 'T.md'), '| [[kept\\|label]] |\n')
+  fs.writeFileSync(path.join(vault, 'two words.md'), 'x\n')
+  const lg = og.linkGraph(vault, ['L.md', 'S.md', 'T.md', 'kept.md', 'two words.md'])
+  ok(lg.out.get('T.md').has('kept.md'), 'linkGraph: an escaped pipe in a table cell ([[kept\\|label]]) still resolves')
+  knownBug(!lg.out.get('L.md').has('kept.md'), 'B12 linkGraph: a link with a title, [a](kept.md "a title"), adds no edge')
+  knownBug(!lg.out.get('S.md').has('two words.md'), 'B12 linkGraph: an angle-bracket link, [b](<two words.md>), adds no edge')
+
+  // B13: key() of an emoji-only title is '', and every line includes ''
+  const emo = og.withProvenance({ results: [{ title: '🔥', provenance: [{ file: 'kept.md', line: 2 }] }] }, vault).results[0].provenance[0]
+  knownBug(emo.stale === false, 'B13 withProvenance: a node titled only with emoji/punctuation is never flagged stale')
+
+  // pagerank: an empty vault is an empty answer, not NaN
+  const none = og.pagerank({ files: [], out: new Map() })
+  ok(none.iterations === 0 && Object.keys(none.rank).length === 0 && Object.keys(none.authority).length === 0, 'pagerank: no files → empty ranks')
+
+  // dawn-chrome: a component killed by a signal has no exit code; that must not read as success
+  const preload = path.join(tmp, 'stub.mjs')
+  fs.writeFileSync(preload, "globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => \"console.log('dawn-chrome: OK'); process.kill(process.pid, 'SIGKILL'); setTimeout(() => {}, 5000)\" })\n")
+  const killed = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(__dirname, 'scripts', 'dawn-chrome.mjs'), 'check'], { encoding: 'utf8' })
+  ok(killed.status === 1, 'dawn-chrome: a component killed by a signal → exit 1, even after it printed OK (exit ' + killed.status + ')')
+
+  og.clearCache()
+  fs.rmSync(tmp, { recursive: true, force: true })
 }
 
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
