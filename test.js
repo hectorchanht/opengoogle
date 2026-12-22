@@ -6,6 +6,7 @@
 // (11) coverage burn: key/matchScore tiers, link syntaxes, pagerank edge cases, search ordering, the ranks cache, known bugs.
 // (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
 // (17) coverage burn 7: STALE output, default navigator path, ranks-cache write failures (B10), contract holes (B11), link syntaxes (B12), emoji titles (B13).
+// (18) coverage burn 8: mixed-script titles (B14), long source lines (B15), takeaway word bounds (B16), analytics batching/fallbacks and two privacy holes (B17, B18).
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -793,6 +794,121 @@ process.exit(${code})`
 
   og.clearCache()
   fs.rmSync(tmp, { recursive: true, force: true })
+}
+
+// --- (18) coverage burn 8, 2026-12-21: mixed-script titles, long source lines, takeaway word bounds,
+// analytics batching, fallbacks and privacy edges ---
+{
+  const os = require('os')
+  const vm = require('vm')
+  const node = (id, title, extra) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
+  const mapOf = (...nodes) => ({ version: 1, signature: 'b8', bridge: {}, nodes })
+  const ids = (m, q) => og.search(m, null, q).results.map(r => r.id)
+
+  // B14: key() glues Latin to Han, so a Latin phrase in a mixed title has no word bound on that side.
+  // (B7 is the same glue on the query side.)
+  const mt = mapOf(node('mix', '注意力閘 Attention Gate'), node('sep', '注意力閘 / x'))
+  ok(ids(mt, '注意力閘').sort().join() === 'mix,sep', 'search: the Han half of a mixed title matches')
+  ok(ids(mt, '注意力閘 Attention Gate')[0] === 'mix', 'search: a mixed title typed in full matches exactly')
+  knownBug(!ids(mt, 'attention gate').includes('mix'), 'B14 search: the Latin half of a mixed title ("注意力閘 Attention Gate") is not found by "attention gate" unless the navigator also lists it as an alias')
+
+  // B15: the staleness check reads the 240-char display excerpt, not the source line
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'og-b8-'))
+  fs.writeFileSync(path.join(vault, 'long.md'), 'intro\n' + 'x '.repeat(100) + 'Near Title\n' + 'x '.repeat(200) + 'Far Title\n')
+  const prov = (title, line) => og.withProvenance({ results: [{ title, provenance: [{ file: 'long.md', line }] }] }, vault).results[0].provenance[0]
+  ok(prov('Near Title', 2).stale === false, 'withProvenance: a title inside the first 240 chars of a long line is not stale')
+  knownBug(prov('Far Title', 3).stale === 'line no longer names this node', 'B15 withProvenance: a title past char 240 of its own line is falsely flagged stale')
+  fs.rmSync(vault, { recursive: true, force: true })
+  og.clearCache()
+
+  // B16: matchScore keeps Latin word bounds; the takeaway fallback does not
+  const tk = mapOf(node('t', 'Alpha', { takeaway: 'Investigate the start of a delegated task' }))
+  ok(ids(tk, 'start').join() === 't', 'search: a whole word in the takeaway matches')
+  ok(ids(tk, 'x').length === 0, 'search: a one-character query never matches through the takeaway')
+  knownBug(ids(tk, 'art').join() === 't', 'B16 search: the takeaway fallback matches inside Latin words ("art" finds "start")')
+
+  // --- analytics script against a stub browser (no network) ---
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1]
+  function browser({ beacon = () => true, storage, ls = {} } = {}) {
+    const store = { ...ls }, sent = [], on = {}, docOn = {}, timers = []
+    const clock = { now: Date.UTC(2026, 11, 21) }
+    class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [clock.now])) } static now() { return clock.now } }
+    let n = 0
+    const ctx = {
+      innerWidth: 1280, URL, Date: FakeDate,
+      Blob: class { constructor(parts) { this.text = parts.join('') } },
+      localStorage: storage || { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } },
+      addEventListener: (k, fn) => { on[k] = fn },
+      setInterval: (fn, ms) => { timers.push({ fn, ms }); return timers.length }, clearInterval: id => { timers[id - 1].cleared = true },
+      crypto: { randomUUID: () => 'uuid-' + ++n },
+      navigator: { sendBeacon: (url, blob) => { const r = beacon(); if (r) sent.push({ via: 'beacon', batch: JSON.parse(blob.text).batch }); return r } },
+      fetch: (url, o) => { sent.push({ via: 'fetch', keepalive: o.keepalive, batch: JSON.parse(o.body).batch }); return Promise.resolve() },
+      location: { pathname: '/', href: 'https://opengoogle.dawnstudio.app/', origin: 'https://opengoogle.dawnstudio.app', host: 'opengoogle.dawnstudio.app' },
+      document: { documentElement: { lang: 'en' }, addEventListener: (k, fn) => { docOn[k] = fn }, visibilityState: 'visible' },
+    }
+    ctx.window = ctx
+    vm.createContext(ctx)
+    vm.runInContext(script, ctx)
+    return { ctx, store, sent, on, docOn, timers, clock, DA: ctx.DA, events: name => sent.flatMap(s => s.batch).filter(e => !name || e.event === name) }
+  }
+
+  // batching: page load queues 2 events (session_start, pageview)
+  const q = browser()
+  for (let i = 0; i < 7; i++) q.DA.track('t', { i })
+  ok(q.sent.length === 0, 'analytics: 9 queued events wait for the timer')
+  q.DA.track('t', { i: 7 })
+  ok(q.sent.length === 1 && q.sent[0].batch.length === 10, 'analytics: the 10th queued event sends one batch of 10')
+  q.DA.track('late', {})
+  ok(q.timers.length === 1 && q.timers[0].ms === 5000, 'analytics: one flush timer, every 5 s')
+  q.timers[0].fn(); q.timers[0].fn()
+  ok(q.sent.length === 2 && q.events('late').length === 1, 'analytics: the timer sends what is queued, once; an empty queue sends nothing')
+  q.DA.track('hide', {})
+  q.docOn.visibilitychange()
+  ok(q.events('hide').length === 0, 'analytics: becoming visible does not flush')
+  q.ctx.document.visibilityState = 'hidden'; q.docOn.visibilitychange()
+  ok(q.events('hide').length === 1, 'analytics: hiding the tab flushes the queue')
+
+  // transport and storage failures must never break the page
+  const refused = browser({ beacon: () => false }); refused.DA.flush()
+  ok(refused.sent.length === 1 && refused.sent[0].via === 'fetch' && refused.sent[0].keepalive === true, 'analytics: a refused beacon falls back to a keepalive fetch')
+  const throwing = browser({ beacon: () => { throw new Error('blocked') } }); throwing.DA.flush()
+  ok(throwing.sent.length === 1 && throwing.sent[0].via === 'fetch', 'analytics: a throwing beacon falls back to fetch')
+  const deny = () => { throw new Error('SecurityError') }
+  const noStore = browser({ storage: { getItem: deny, setItem: deny, removeItem: deny } }); noStore.DA.flush()
+  ok(noStore.events('session_start').length === 1 && noStore.events()[0].distinct_id, 'analytics: blocked localStorage does not break the page script')
+
+  // session end: once, with the right bucket
+  const bucketAt = sec => { const s = browser(); s.clock.now += sec * 1000; s.on.pagehide(); s.on.pagehide(); const e = s.events('session_end'); return e.length + ':' + e[0].properties.duration_bucket }
+  ok([59, 60, 299, 300, 899, 900].map(bucketAt).join() === '1:<60,1:60-300,1:60-300,1:300-900,1:300-900,1:>900', 'analytics: session_end is sent once; bucket edges at 60, 300 and 900 s')
+
+  // identity and opt-out edges
+  const o = browser()
+  o.DA.setOptOut(true)
+  ok(o.timers[0].cleared === true && o.DA.resetId() === '' && !('dawn-anon-id' in o.store), 'analytics: after opt-out the timer stops and resetId returns "" without minting an id')
+  o.DA.setOptOut(false); o.DA.track('back', {}); o.DA.flush()
+  ok(!('dawn-analytics-off' in o.store) && o.events('back').length === 0, 'analytics: opting back in clears the flag and takes effect only on the next load')
+  const rid = browser(), firstId = rid.store['dawn-anon-id'], firstSession = rid.DA._state.sessionId
+  rid.DA.resetId(); rid.DA.track('after', {}); rid.DA.flush()
+  const after = rid.events('after')[0]
+  ok(rid.events('pageview')[0].distinct_id === firstId && after.distinct_id === rid.store['dawn-anon-id'] && after.distinct_id !== firstId, 'analytics: resetId sends the queue under the old id, later events under the new one')
+  ok(after.properties.session_id !== firstSession && after.properties.is_returning === false, 'analytics: resetId starts a new session as a new visitor')
+
+  // error capture
+  const errs = (...evs) => { const e = browser(); evs.forEach(x => e.on.error(x)); return e.events('error').map(x => x.properties) }
+  const same = { message: 'boom', filename: 'https://cdn.example.com/a.js?token=s3cret#f', lineno: 1, colno: 2 }
+  const dd = errs(same, same)
+  ok(dd.length === 1 && dd[0].source === 'https://cdn.example.com/a.js', 'analytics: a repeated error is sent once; another origin keeps origin + path, never the query')
+  ok(errs({ message: 'x'.repeat(500) })[0].message.length === 200, 'analytics: error messages are cut at 200 chars')
+  ok(errs({ message: 'Uncaught Error: outer', error: new TypeError('inner') })[0].message === 'TypeError: inner', 'analytics: the error object wins over the event message')
+  // B17: the quoted-run regex pairs the apostrophe of "Can't" with the opening quote of the typed value
+  const leak = errs({ message: "Can't parse 'my typed secret'" })[0].message
+  knownBug(/my typed secret/.test(leak), 'B17 analytics scrub: an apostrophe before a quoted value lets the quoted (user-typed) text through (' + leak + ')')
+  // B18: only track() re-reads the opt-out flag; a queue from before an opt-out in another tab still goes out
+  const two = browser()
+  two.store['dawn-analytics-off'] = '1'
+  two.timers[0].fn(); two.on.pagehide()
+  knownBug(two.events().length > 0, 'B18 analytics: after an opt-out in another tab, this tab still sends (' + two.events().map(e => e.event).join() + ')')
 }
 
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
