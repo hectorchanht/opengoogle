@@ -1,0 +1,8 @@
+{
+  "host": "opengoogle.dawnstudio.app",
+  "functions": [],
+  "private": [
+    "engine/cli.js"
+  ],
+  "public": {}
+}
