@@ -911,6 +911,200 @@ process.exit(${code})`
   knownBug(two.events().length > 0, 'B18 analytics: after an opt-out in another tab, this tab still sends (' + two.events().map(e => e.event).join() + ')')
 }
 
+// --- (19) coverage burn 9, 2026-12-29: functions/_middleware.js, the gate that keeps repo-only files off the live site ---
+// Cloudflare Pages uploads the whole repo; this function alone turns the private part into 404s. Pages bundles
+// its JSON imports; plain Node wants an import attribute, so a temp copy gets the JSON inlined. A child process
+// runs the real function against a stub `next` and `env.ASSETS` and reports back as JSON (no network).
+{
+  const os = require('os')
+  const { spawnSync } = require('child_process')
+  const { pathToFileURL } = require('url')
+  const routes = JSON.parse(fs.readFileSync(path.join(__dirname, '_routes.json'), 'utf8'))
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, 'dawn-publish.json'), 'utf8'))
+  const src = fs.readFileSync(path.join(__dirname, 'functions', '_middleware.js'), 'utf8')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-gate-'))
+  function gate(requests, over = {}) {
+    const json = { '../_routes.json': { ...routes, ...over.routes }, '../dawn-publish.json': { ...config, ...over.config } }
+    const inlined = src.replace(/^import (\w+) from '([^']+)';$/gm, (_, name, file) => `const ${name} = ${JSON.stringify(json[file])};`)
+    const mod = path.join(tmp, 'mw.mjs'), run = path.join(tmp, 'run.mjs')
+    fs.writeFileSync(mod, inlined)
+    fs.writeFileSync(run, `import { onRequest } from ${JSON.stringify(pathToFileURL(mod).href)}
+const out = []
+for (const [method, url] of ${JSON.stringify(requests)}) {
+  const asked = []
+  const res = await onRequest({ request: new Request(url, { method }), next: () => new Response('NEXT'),
+    env: { ASSETS: { fetch: async u => { asked.push(String(u)); return new Response('NOT-FOUND-PAGE') } } } })
+  out.push({ status: res.status, body: await res.text(), headers: Object.fromEntries(res.headers), asked })
+}
+console.log(JSON.stringify(out))`)
+    const r = spawnSync(process.execPath, [run], { encoding: 'utf8' })
+    if (r.status !== 0) { ok(false, 'publish gate: the middleware runs under Node: ' + r.stderr); return requests.map(() => ({ headers: {}, asked: [] })) }
+    return JSON.parse(r.stdout)
+  }
+  const HOST = 'https://' + config.host
+  const get = (paths, over) => gate(paths.map(p => ['GET', HOST + p]), over)
+  const wrong = (paths, served, over) => { const rs = get(paths, over); return paths.filter((_, i) => (rs[i].body === 'NEXT') !== served) }
+
+  // every file in the checkout that is not on the allowlist must answer 404, whatever gets added later
+  const walk = d => fs.readdirSync(path.join(__dirname, d), { withFileTypes: true }).flatMap(e =>
+    /^(\.git|\.codegraph|\.claude|node_modules|\.DS_Store)$/.test(e.name) ? [] : e.isDirectory() ? walk(d + e.name + '/') : ['/' + d + e.name])
+  const site = ['/index.html', '/404.html', ...routes.exclude.filter(p => /\.\w+$/.test(p))]
+  const repoOnly = walk('').filter(f => !site.includes(f))
+  ok(repoOnly.includes('/engine/cli.js') && repoOnly.includes('/test/fixture-nav.json') && repoOnly.some(f => f.startsWith('/.planning/')), 'publish gate: the walk sees the private files (' + repoOnly.length + ')')
+  let bad = wrong(repoOnly.map(encodeURI), false)
+  ok(bad.length === 0, 'publish gate: every repo-only file answers 404: ' + bad.join(' '))
+  bad = wrong(['/engine/cli', '/engine/cli.js/', '/engine/cli%2Ejs', '//engine/cli.js', '/engine/', '/engine/opengoogle.js/../cli.js', '/engine/cli.js?x=/og.png', '/og.png/../test.js', '/og.pngx', '/README', '/nope'], false)
+  ok(bad.length === 0, 'publish gate: other spellings of private paths, look-alikes and unknown paths answer 404 too: ' + bad.join(' '))
+
+  // the site itself
+  bad = wrong([...site, ...routes.exclude, '/index', '/404/', '/?utm=x'], true)
+  ok(bad.length === 0, 'publish gate: every published path, and the spellings Pages redirects, is served: ' + bad.join(' '))
+  ok(site.every(f => fs.existsSync(path.join(__dirname, f))), 'publish gate: every allowlisted file exists in the repo')
+  ok(!routes.exclude.some(p => p.includes('*')) && routes.include.join() === '/*', 'publish gate: the function sees every path; no wildcard on the allowlist')
+  ok(config.private.every(p => !routes.exclude.includes('/' + p)), 'publish gate: files declared private are not on the allowlist')
+  const page = ['index.html', '404.html'].map(f => fs.readFileSync(path.join(__dirname, f), 'utf8')).join('\n')
+  const refs = [...page.matchAll(/(?:src|href|content)="([^"]+)"/g)].map(m => m[1].replace(HOST, '')).filter(u => /^\/(?!\/)/.test(u))
+  bad = wrong([...new Set(refs)], true)
+  ok(refs.includes('/og.png') && bad.length === 0, 'publish gate: every local file the pages link to is published: ' + bad.join(' '))
+
+  // the 404 answer
+  const [g, h] = gate([['GET', HOST + '/engine/cli.js?a=1'], ['HEAD', HOST + '/engine/cli.js']])
+  ok(g.status === 404 && g.body === 'NOT-FOUND-PAGE' && g.asked.join() === HOST + '/404', 'publish gate: a private path gets the site 404 page with status 404, never the file asked for')
+  ok(h.status === 404 && h.body === '', 'publish gate: HEAD on a private path is a 404 with no body')
+  ok(/^text\/html/.test(g.headers['content-type']) && g.headers['cache-control'] === 'no-store' && g.headers['x-content-type-options'] === 'nosniff', 'publish gate: the 404 is HTML, not cached, not sniffed')
+
+  // rules this repo does not use yet, but the shared function supports
+  const over = { routes: { exclude: ['/docs/*'] }, config: { functions: ['/api/*'] } }
+  ok(wrong(['/docs/a', '/docs/a/b.html', '/api/x'], true, over).length === 0 && wrong(['/docsx', '/apix', '/'], false, over).length === 0, 'publish gate: "/x/*" rules and declared functions pass, look-alike prefixes do not')
+  fs.rmSync(tmp, { recursive: true, force: true })
+}
+
+// --- (20) coverage burn 9: gaps found by mutation testing (code changed on purpose, suite still green) ---
+{
+  const os = require('os')
+  const vm = require('vm')
+  const node = (id, title, extra) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
+  const mapOf = (nodes, bridge = {}) => ({ version: 1, signature: 'b9', bridge, nodes })
+
+  // checkMap: each field the engine reads is required on its own, not only all of them at once
+  const drop = {
+    id: n => { delete n.id }, title: n => { delete n.title }, tier: n => { delete n.tier }, aliases: n => { delete n.aliases },
+    'aliases.en': n => { delete n.aliases.en }, 'aliases.zh': n => { delete n.aliases.zh }, primary: n => { delete n.primary },
+    'primary.file': n => { delete n.primary.file }, 'primary.line': n => { delete n.primary.line }, locations: n => { delete n.locations },
+  }
+  const missed = Object.keys(drop).filter(f => { const n = JSON.parse(JSON.stringify(map.nodes[0])); drop[f](n); return og.checkMap(mapOf([n])).length !== 1 })
+  ok(missed.length === 0, 'contract: a node missing any single field is rejected: ' + missed.join(', '))
+  ok(og.checkMap({ version: 1, nodes: [], bridge: 'x' }).length === 1, 'contract: a bridge that is not an object is rejected')
+
+  // the ranking weights, as numbers: the other tests read them from W, so a changed weight would pass
+  ok(JSON.stringify(og.W) === '{"authority":12,"locations":1,"locationsCap":4,"freshness":4,"halfLifeDays":30}', 'weights: authority 12, one point per mirror up to 4, freshness 4 with a 30-day half-life')
+  const loc = n => Array.from({ length: n }, (_, i) => ({ file: i + '.md', line: 1, tier: 'vault' }))
+  const sig = (n, ranks) => og.search(mapOf([n]), ranks, 'widget', { now: 0 }).results[0]
+  ok([1, 2, 3, 5, 6].map(n => sig(node('w', 'Widget', { locations: loc(n) })).signals.locations).join() === '0,1,2,4,4', 'search: each extra location adds 1, capped at 4')
+  const s = sig(node('w', 'Widget', { tier: 'canon', locations: loc(2) }), { authority: { 'w.md': 0.5 } })
+  ok(s.signals.authority === 6 && s.score === 100 + 8 + 6 + 1, 'search: score = match + tier + authority + locations + freshness (got ' + s.score + ')')
+
+  // takeaway fallback: worth 15, scaled by the form weight, from two characters up
+  const tk = mapOf([node('t', 'Alpha', { takeaway: 'use a zz widget 注意 here' })], { gadget: ['注意'] })
+  const direct = og.search(tk, null, 'widget').results[0], bridged = og.search(tk, null, 'gadget')
+  ok(direct.signals.match === 15 && direct.matched.how === 'direct+takeaway', 'search: a takeaway hit is worth 15')
+  ok(bridged.results[0].signals.match === +(15 * 0.95).toFixed(3) && bridged.results[0].matched.how === 'bridged+takeaway', 'search: a bridged takeaway hit is scaled by the form weight')
+  ok(og.search(tk, null, 'zz').results.length === 1, 'search: a two-character query reaches the takeaway')
+  ok(og.search(mapOf(Array.from({ length: 12 }, (_, i) => node('n' + i, 'Widget'))), null, 'widget').results.length === 10, 'search: 10 results by default')
+
+  // cli.run: the same check in section 15 has too few fixture hits to reach the limit
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'og-home9-')), prevHome = process.env.OPENGOOGLE_HOME
+  process.env.OPENGOOGLE_HOME = home
+  const many = { ...mapOf(Array.from({ length: 12 }, (_, i) => node('n' + i, 'Widget'))), root: ROOT }
+  ok(require('./engine/cli.js').run('widget', { nav: { VAULT: ROOT, read: () => many, rebuild() {} } }).results.length === 8, 'cli.run: 8 results by default when more match')
+  if (prevHome === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = prevHome
+  fs.rmSync(home, { recursive: true, force: true })
+
+  // matchScore length limits, at the limit
+  ok(og.matchScore('ab c', 'ab') === 45 && og.matchScore('a bc', 'a') === 0 && og.matchScore('ab', 'a') === 0, 'matchScore: alias-in-query needs a query of 4+ and an alias of 2+ characters')
+  ok(og.matchScore('ant bee', 'bee the ant') === 40, 'matchScore: three-letter words count as content words')
+
+  // withProvenance: the same relative path under two roots is two files
+  const roots = ['One', 'Two'].map(t => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'og-b9-')); fs.writeFileSync(path.join(d, 'a.md'), '   ' + t + '  \n'); return d })
+  const texts = roots.map((d, i) => og.withProvenance({ results: [{ title: ['One', 'Two'][i], provenance: [{ file: 'a.md', line: 1 }] }] }, d).results[0].provenance[0])
+  ok(texts.map(p => p.text + p.stale).join() === 'Onefalse,Twofalse' && texts[0].md5 !== texts[1].md5, 'withProvenance: file facts are kept per root, and the line text is trimmed')
+  roots.forEach(d => fs.rmSync(d, { recursive: true, force: true }))
+  og.clearCache()
+
+  // B19: a file listed twice in seeds is counted in the divisor twice but gets its teleport share once
+  const g = { files: ['a', 'b'], out: new Map([['a', new Set(['b'])], ['b', new Set(['a'])]]) }
+  const total = seeds => Object.values(og.pagerank(g, { seeds }).rank).reduce((x, y) => x + y, 0)
+  ok(Math.abs(total(['a', 'b']) - 1) < 1e-6, 'pagerank: rank sums to 1 with distinct seeds')
+  knownBug(Math.abs(total(['a', 'a']) - 1) > 0.01, 'B19 pagerank: a repeated seed breaks "rank sums to 1" (sum ' + total(['a', 'a']).toFixed(2) + '); buildRanks removes repeats, so only a direct caller hits it')
+
+  // --- analytics script against a stub browser (no network) ---
+  const script = [...fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1]
+  const siteInit = /DA\.init\(\{ game: 'opengoogle'[^)]*\)/
+  ok(siteInit.test(script), 'analytics: the page starts the module with its own slug')
+  function browser({ width = 1280, ls = {}, init, uuid = true } = {}) {
+    const store = { ...ls }, sent = [], on = {}, docOn = {}, capture = {}, timers = []
+    let n = 0
+    const ctx = {
+      innerWidth: width, URL, Blob: class { constructor(p) { this.text = p.join('') } },
+      localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v) }, removeItem: k => { delete store[k] } },
+      addEventListener: (k, fn) => { on[k] = fn }, setInterval: fn => timers.push(fn), clearInterval() {},
+      crypto: uuid ? { randomUUID: () => 'uuid-' + ++n } : {},
+      navigator: { sendBeacon: (url, b) => { sent.push(JSON.parse(b.text).batch); return true } },
+      location: { pathname: '/', href: 'https://opengoogle.dawnstudio.app/', origin: 'https://opengoogle.dawnstudio.app', host: 'opengoogle.dawnstudio.app' },
+      document: { documentElement: { lang: 'en' }, addEventListener: (k, fn, c) => { docOn[k] = fn; capture[k] = c }, visibilityState: 'visible' },
+    }
+    ctx.window = ctx
+    vm.createContext(ctx)
+    vm.runInContext(init ? script.replace(siteInit, `DA.init(${init})`) : script, ctx)
+    const events = name => { ctx.DA.flush(); return sent.flat().filter(e => !name || e.event === name) }
+    return { ctx, store, sent, on, docOn, capture, timers, DA: ctx.DA, events, props: name => events(name).map(e => e.properties) }
+  }
+
+  ok([640, 641, 1024, 1025, 0].map(w => browser({ width: w }).props('pageview')[0].platform).join() === 'mobile,tablet,tablet,desktop,mobile', 'analytics: platform edges at 640 and 1024 px')
+  ok(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(browser({ uuid: false }).store['dawn-anon-id']), 'analytics: without crypto.randomUUID the id is still a v4 UUID')
+  const first = browser(), again = browser({ ls: { 'dawn-anon-id': 'old' } })
+  ok(first.props('session_start')[0].is_returning === false && Math.abs(first.store['dawn-last-visit'] - Date.now()) < 60000, 'analytics: a first visit is not returning, and its time is stored for the next one')
+  ok(first.events('return_visit').length === 0 && again.events('return_visit').length === 0, 'analytics: no return_visit without a known last visit')
+  first.DA.init({ game: 'other' })
+  ok(first.events('session_start').length === 1 && first.timers.length === 1 && first.DA._state.game === 'opengoogle', 'analytics: a second init is ignored')
+  const bare = browser({ init: '{ errors: false }' })
+  ok(!bare.on.error && !bare.on.unhandledrejection && bare.on.pagehide, 'analytics: errors: false adds no error listeners')
+  const p0 = bare.props('pageview')[0]
+  ok(p0.product_type === 'game' && p0.game === '' && p0.game_version === '' && p0.lang === 'en', 'analytics: product type defaults to game; missing fields are empty, not undefined')
+  const idle = browser(); idle.DA.flush(); idle.DA.flush()
+  ok(idle.sent.length === 1, 'analytics: flushing an empty queue sends no request')
+
+  // opt-out: nothing leaves afterwards, by any route
+  const off = browser(); off.DA.setOptOut(true)
+  const n0 = off.sent.length
+  off.on.pagehide(); off.on.error({ message: 'late' }); off.DA.track('late', {}); off.timers[0]()
+  ok(off.sent.length === n0, 'analytics: after opt-out, leaving the page, errors and events send nothing')
+  const other = browser(); other.DA.flush(); other.store['dawn-analytics-off'] = '1'; other.DA.track('x', {})
+  delete other.store['dawn-analytics-off']; other.DA.track('y', {})
+  ok(other.events('x').length === 0 && other.events('y').length === 0, 'analytics: an opt-out seen by track() drops that event and holds until the next load')
+  const stored = browser({ ls: { 'dawn-analytics-off': '1', 'dawn-anon-id': 'old' } })
+  ok(stored.DA.resetId() === '' && !('dawn-anon-id' in stored.store), 'analytics: resetId while opted out deletes a left-over id')
+
+  // error capture
+  const errs = (...evs) => { const e = browser(); evs.forEach(x => e.on.error(x)); return e.props('error') }
+  const at = errs({ message: 'boom', lineno: 7, colno: 9 }, { message: 'boom', lineno: 8, colno: '9' }, { message: 'boom' })
+  ok(at.map(e => e.line + ':' + e.col).join() === '7:9,8:0,0:0', 'analytics: the same message on another line is another error; line and col are numbers or 0')
+  ok(errs({ message: '' }, null, { message: 5 }).length === 0 && errs({ message: '', error: new Error('real') })[0].message === 'Error: real', 'analytics: an empty event is not an error, unless it carries an error object')
+  ok(errs({ message: 'mail Ann@Example.IO at HTTPS://X.com/a?token=abc id 12345 code 1234' })[0].message === 'mail [email] at HTTPS://X.com/a id # code 1234', 'analytics: scrubbing ignores case, takes 2-letter domains and starts at 5 digits')
+  const rej = browser(); rej.on.unhandledrejection({ reason: 'plain' }); rej.on.unhandledrejection(null)
+  rej.on.unhandledrejection({ get reason() { throw new Error('x') } })
+  ok(rej.props('error').map(e => [e.error_kind, e.message, e.line, e.col].join('/')).join() === 'rejection/plain/0/0,rejection/non-error rejection/0/0,rejection/unreadable rejection/0/0', 'analytics: string, empty and unreadable rejections are all reported, none throws')
+
+  // clicks
+  const c = browser(), el = (cta, parentNode, href) => ({ getAttribute: () => cta, parentNode, closest: () => (href ? { href } : null) })
+  c.docOn.click({ target: el(null, el('inner', el('outer', c.ctx.document))) })
+  ok(c.props('cta_click').map(e => e.cta_id).join() === 'inner', 'analytics: a click counts once, for the nearest data-cta')
+  c.docOn.click({ target: { parentNode: c.ctx.document } })
+  for (const h of ['mailto:a@b.co', 'https://opengoogle.dawnstudio.app/x', '#top', 'http://[bad']) c.docOn.click({ target: el(null, null, h) })
+  ok(c.events('outbound').length === 0 && c.events('cta_click').length === 1, 'analytics: text nodes, mail, same-site and malformed links are not outbound')
+  ok(c.capture.click === true, 'analytics: clicks are read in the capture phase, so a handler that stops the event does not hide them')
+}
+
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
 console.log(passed + ' passed, ' + failed + ' failed')
 process.exit(failed ? 1 : 0)
