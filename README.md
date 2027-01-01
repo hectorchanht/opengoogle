@@ -2,7 +2,7 @@
 
 **[繁體中文](README.md) | [English](README.en.md)**
 
-Dawn 的搜尋與排名引擎，以及建於其上的公開搜尋 **DawnFind**。線上：https://dawnfind.dawnstudio.app/
+Dawn 的搜尋與排名引擎，以及建於其上的公開搜尋 **DawnFind**。線上：https://opengoogle.dawnstudio.app/
 
 狀態：Turn 2 v1（2027-01-01）。DawnFind 在瀏覽器內搜尋所有公開 Dawn 頁面。同一 scorer 亦是 Dawn 自家機器上所有 canon 查詢的唯一 ranker（Canon Navigator 的 `query()` 及 agent board 的 `/api/canon/search`），已於 2027-01-01 通過 dogfood gate。OpenGoogle 為項目及此 repo 之名，公開名稱為 DawnFind。範圍及決定見 [GRILLING.md](GRILLING.md)。
 

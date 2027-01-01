@@ -2,7 +2,7 @@
 
 **[繁體中文](README.md) | [English](README.en.md)**
 
-Dawn's search-and-ranking engine, and **DawnFind**, the public search built on it. Live: https://dawnfind.dawnstudio.app/
+Dawn's search-and-ranking engine, and **DawnFind**, the public search built on it. Live: https://opengoogle.dawnstudio.app/
 
 Status: Turn 2 v1 (2027-01-01). DawnFind searches every public Dawn page in the browser. The same scorer is the one ranker behind every canon lookup on Dawn's own machine (the Canon Navigator's `query()` and the agent board's `/api/canon/search`), which passed its dogfood gate on 2027-01-01. OpenGoogle is the name of the project and this repo; the public name is DawnFind. Scope and decisions: [GRILLING.md](GRILLING.md).
 

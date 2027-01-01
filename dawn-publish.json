@@ -1,5 +1,5 @@
 {
-  "host": "dawnfind.dawnstudio.app",
+  "host": "opengoogle.dawnstudio.app",
   "functions": [
     "/api/miss"
   ],

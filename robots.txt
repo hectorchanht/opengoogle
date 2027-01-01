@@ -3,4 +3,4 @@ Allow: /
 Disallow: /?q=
 Disallow: /api/
 
-Sitemap: https://dawnfind.dawnstudio.app/sitemap.xml
+Sitemap: https://opengoogle.dawnstudio.app/sitemap.xml

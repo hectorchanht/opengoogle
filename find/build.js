@@ -15,7 +15,7 @@ const robotsParser = require('robots-parser')
 const og = require('../engine/opengoogle.js')
 
 const AGENT = 'DawnFind'
-const UA = AGENT + '/1.0 (+https://dawnfind.dawnstudio.app/)'
+const UA = AGENT + '/1.0 (+https://opengoogle.dawnstudio.app/)'
 const PRODUCTS = 'https://dawnstudio.app/products.json'
 const MAX_LOSS = 0.2        // a run that loses more than a fifth of the pages fails
 const MAX_SITEMAPS = 50     // per site, index files included

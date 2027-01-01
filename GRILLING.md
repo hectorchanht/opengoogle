@@ -5,7 +5,7 @@ Decided 2027-01-01. This is the scope for the first public version. Built and la
 ## Decisions
 
 1. **What is searched: every public Dawn page.** The list of sites comes from https://dawnstudio.app/products.json, the pages from each site's sitemap. No outside sites, no visitor's own notes, and nothing from Dawn's private canon or vault.
-2. **Public name: DawnFind**, at `dawnfind.dawnstudio.app`. OpenGoogle stays the name of the founding project and of this repo. The name was checked once more before launch (2027-01-01).
+2. **Public name: DawnFind**, meant for `dawnfind.dawnstudio.app`. On 2027-01-01 Cloudflare refused that address ("The hostname is part of a banned domain"), so the page is served at `opengoogle.dawnstudio.app` until the address is settled. OpenGoogle stays the name of the founding project and of this repo. The name was checked once more before launch (2027-01-01).
 3. **Surface: one search box.** The query is in the URL (`?q=`), so a search can be shared. It is readable without an account. There is no API in the first version.
 4. **Every result says why it ranks.** It shows its signals (match, authority, freshness) and links to its source page.
 5. **No human step.** A scheduled job reads the sitemaps, builds the map and publishes it as a static file.
