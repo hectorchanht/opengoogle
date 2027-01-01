@@ -2,7 +2,8 @@
   "host": "opengoogle.dawnstudio.app",
   "functions": [],
   "private": [
-    "engine/cli.js"
+    "engine/cli.js",
+    "engine/lifecycle.js"
   ],
   "public": {}
 }

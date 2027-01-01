@@ -9,6 +9,7 @@ Dawn 的搜尋與排名 app。線上：https://opengoogle.dawnstudio.app/
 ## 引擎（Turn 1 v1）
 - `engine/opengoogle.js` — 排名：vault 連結圖（`[[wikilinks]]` + 相對 `.md` 連結）、帶 TrustRank seed（canon 級檔案）的 PageRank、bridge term 專指度（指向多個 node 的 bridge term 權重較低）、新鮮度（獨立的小訊號：主檔案的年齡，半衰期 30 日）、provenance（檔案、行號、MD5、來源行；過時的行會標示，絕不刪去）。
 - `engine/cli.js` — `node engine/cli.js "<query>"`（`--json`、`--status`、`--rebuild`）。按現狀讀取 navigator 已建好的 map；重建由 board 的 `canon-nav` tick 負責，絕不由查詢觸發。
+- `engine/lifecycle.js` — 用同一套分數試行升降級（dry run；`--list` 列出每項升降及理由）。只在 `$OPENGOOGLE_HOME` 寫報告及紀錄，從不改動 vault。canon 有變時由 board 的 `canon-nav` tick 執行。結果會與創辦人親手挑選的內容核對，而該批內容從不作為輸入。
 - 在 board 上：`curl -s 'localhost:3232/api/canon/search?q=<query>'` — 同一引擎，map 及排名已在記憶體內；零結果的查詢會記入 board 的 miss log（`/api/canon/search/misses`）。
 - Concept map **不**在此建立。它來自 Canon Navigator（`~/agent-board/navigator.js`，以其自己的 `canon-glossary.json` 補足 EN↔ZH 缺口）；navigator 的 `query()` 委派至此，因此只有一個 scorer。只有 board 位於別處時才須設定 `OPENGOOGLE_NAVIGATOR`。排名按 navigator signature 快取於 `$OPENGOOGLE_HOME`（預設 `~/.opengoogle`）— canon 文字絕不會進入此公開 repo。
 

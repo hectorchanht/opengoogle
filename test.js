@@ -7,6 +7,7 @@
 // (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
 // (17) coverage burn 7: STALE output, default navigator path, ranks-cache write failures (B10), contract holes (B11), link syntaxes (B12), emoji titles (B13).
 // (18) coverage burn 8: mixed-script titles (B14), long source lines (B15), takeaway word bounds (B16), analytics batching/fallbacks and two privacy holes (B17, B18).
+// (20) lifecycle dry run: promote/demote on the same scorer, second evidence, handpick check, log once per change.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -1103,6 +1104,61 @@ console.log(JSON.stringify(out))`)
   for (const h of ['mailto:a@b.co', 'https://opengoogle.dawnstudio.app/x', '#top', 'http://[bad']) c.docOn.click({ target: el(null, null, h) })
   ok(c.events('outbound').length === 0 && c.events('cta_click').length === 1, 'analytics: text nodes, mail, same-site and malformed links are not outbound')
   ok(c.capture.click === true, 'analytics: clicks are read in the capture phase, so a handler that stops the event does not hide them')
+}
+
+// --- (20) lifecycle dry run: promote/demote on top of the one scorer ---
+{
+  const os = require('os'), cp = require('child_process')
+  const src = fs.readFileSync(path.join(__dirname, 'engine', 'lifecycle.js'), 'utf8')
+  ok(/og\.pagerank\(/.test(src) && !/dangling|maxIter|new Float64Array/.test(src), 'lifecycle: uses the engine pagerank, holds no second scorer')
+  const lc = require('./engine/lifecycle.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-lifecycle-'))
+  const root = path.join(tmp, 'vault'), NOW = Date.UTC(2027, 0, 1), DAY = 86400000
+  const tier = {}
+  const put = (f, t, body, ageDays = 1) => {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true })
+    fs.writeFileSync(path.join(root, f), body); tier[f] = t
+    const s = (NOW - ageDays * DAY) / 1000; fs.utimesSync(path.join(root, f), s, s)
+  }
+  put('canon/A.md', 'canon', '[[wide]]')
+  put('canon/B.md', 'canon', '[[one-folder]]')
+  put('canon/C.md', 'canon', '[[A]] [[B]] [[one-folder]]', 90)          // cites, nobody cites it, old
+  put('canon/D.md', 'canon', 'Hector (GOLD) ruling [[wide]]', 90)                // uncited, old, holds a ruling
+  put('canon/E.md', 'canon', '[[one-folder]]', 3)                              // uncited, just changed
+  put('law/F.md', 'canon', '[[wide]]', 90)
+  put('notes/wide.md', 'vault', 'x')                                    // cited from canon/ and law/
+  put('notes/one-folder.md', 'vault', 'x')                              // cited twice, from canon/ only
+  put('notes/loner.md', 'vault', '[[loner2]]'); put('notes/loner2.md', 'vault', '[[loner]]') // cite only each other
+  put('mirror/copy.md', 'mirror', '[[one-folder]]')                     // a copy is no extra endorser
+  put('❤️ 反應珍藏/p1.md', 'vault', '---\nreaction: ❤️\n---\n# p1')
+  put('❤️ 反應珍藏/00.md', 'vault', 'the shelf index, not a pick')
+  const mapOf = () => ({ version: 1, signature: 's1', root, bridge: {}, nodes: Object.entries(tier).map(([file, t], i) => ({ id: 'n' + i, title: file, tier: t, aliases: { en: [], zh: [] }, primary: { file, line: 1, tier: t }, locations: [{ file, line: 1, tier: t }] })) })
+  const r = lc.grade(mapOf(), { now: NOW }); const list = k => r[k].map(x => x.file).sort().join()
+  ok(list('promote') === 'notes/wide.md', 'lifecycle: promotes the note canon cites from two folders (' + list('promote') + ')')
+  ok(list('near') === 'notes/one-folder.md' && r.near[0].score >= r.bar.promote, 'lifecycle: one folder (plus a mirror copy) is not enough; a closed pair of notes scores nothing')
+  ok(list('demote') === 'canon/C.md,canon/D.md,law/F.md', 'lifecycle: demotes uncited canon that is also old (' + list('demote') + ')')
+  ok(list('watch') === 'canon/E.md', 'lifecycle: uncited but just changed is watched, never demoted on links alone')
+  ok(r.bar.demote < r.bar.promote && [...r.promote, ...r.demote].every(x => /bar/.test(x.why) && /needed/.test(x.why)), 'lifecycle: hysteresis, and every move says why')
+  ok(r.demote.every(x => x.score === 0), 'lifecycle: a canon file gets no score from being its own seed')
+  const h = lc.handpickCheck(mapOf(), r)
+  ok(h.picks === 1 && h.promoted === 0 && h.missed === 1 && h.reached === 0 && h.demoted === 3 && h.demotedWithGold === 1, 'lifecycle: the handpick check counts misses and rulings it would demote ' + JSON.stringify(h))
+  const bare = mapOf(); bare.nodes = bare.nodes.filter(n => /E|D/.test(n.title))
+  const b = lc.grade(bare, { now: NOW })
+  ok(b.promote.length + b.demote.length + b.watch.length === 0, 'lifecycle: with no citations inside canon there is no bar, so nothing moves')
+
+  // the CLI end to end: report + log, once per change, vault untouched
+  const home = path.join(tmp, 'home'), navFile = path.join(tmp, 'nav.js'), mapFile = path.join(tmp, 'map.json')
+  fs.writeFileSync(mapFile, JSON.stringify(mapOf())); fs.writeFileSync(navFile, 'module.exports = { read: () => JSON.parse(require("fs").readFileSync(' + JSON.stringify(mapFile) + ', "utf8")) }')
+  const shot = () => JSON.stringify(Object.keys(tier).map(f => [f, fs.statSync(path.join(root, f)).mtimeMs, fs.readFileSync(path.join(root, f), 'utf8')]))
+  const before = shot(), cli = () => JSON.parse(cp.execFileSync(process.execPath, [path.join(__dirname, 'engine', 'lifecycle.js')], { env: { ...process.env, OPENGOOGLE_HOME: home, OPENGOOGLE_NAVIGATOR: navFile }, encoding: 'utf8' }))
+  const c1 = cli(), c2 = cli()
+  const log = fs.readFileSync(path.join(home, 'lifecycle-log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  ok(c1.logged === true && c2.logged === false && log.length === 1 && log[0].promote.entered[0].file === 'notes/wide.md', 'lifecycle: a move is logged once, when it enters')
+  ok(shot() === before, 'lifecycle: dry run leaves every vault file as it was')
+  const keep = process.env.OPENGOOGLE_HOME; process.env.OPENGOOGLE_HOME = home
+  ok(lc.due(mapOf()) === false && lc.due({ ...mapOf(), signature: 's2' }) === true, 'lifecycle: due only when the canon changed')
+  if (keep === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = keep
+  fs.rmSync(tmp, { recursive: true, force: true })
 }
 
 if (known) console.error(known + ' known bug(s) reported above (not counted as failures)')
