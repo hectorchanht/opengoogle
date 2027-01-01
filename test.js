@@ -7,7 +7,8 @@
 // (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
 // (17) coverage burn 7: STALE output, default navigator path, ranks-cache write failures (B10), contract holes (B11), link syntaxes (B12), emoji titles (B13).
 // (18) coverage burn 8: mixed-script titles (B14), long source lines (B15), takeaway word bounds (B16), analytics batching/fallbacks and two privacy holes (B17, B18).
-// (21) lifecycle dry run: promote/demote on the same scorer, second evidence, handpick check, log once per change.
+// (21) lifecycle dry run: promote/demote on the same scorer, second evidence, edit dates, held rulings, handpick check, log once per change.
+// (22) mention edges: file names in running text, ambiguous names, weights.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -1106,6 +1107,22 @@ console.log(JSON.stringify(out))`)
   ok(c.capture.click === true, 'analytics: clicks are read in the capture phase, so a handler that stops the event does not hide them')
 }
 
+// --- (22) mention edges: a file named in running text, for the grader only ---
+{
+  const os = require('os'), root = fs.mkdtempSync(path.join(os.tmpdir(), 'og-mention-')), put = (f, t) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t) }
+  put('A.md', 'see `dir/PIN.md`, Ship Pipeline.md and [[Both]], Both.md again. Not XPIN.md, GATE.mdx, A.md or https://x.co/URL.md')
+  for (const f of ['PIN.md', 'Ship Pipeline.md', 'Pipeline.md', 'Both.md', 'XPIN.mdx', 'GATE.md', 'URL.md', 'mirror/PIN.md']) put(f, '')
+  put('one/AGENTS.md', ''); put('two/AGENTS.md', ''); put('one/n.md', 'AGENTS.md'); put('three/n.md', 'AGENTS.md')
+  const files = ['A.md', 'PIN.md', 'Ship Pipeline.md', 'Pipeline.md', 'Both.md', 'GATE.md', 'URL.md', 'mirror/PIN.md', 'one/AGENTS.md', 'two/AGENTS.md', 'one/n.md', 'three/n.md']
+  const on = og.linkGraph(root, files, { mentions: true, copies: new Set(['mirror/PIN.md']) }).out, off = og.linkGraph(root, files).out
+  ok(JSON.stringify([...on.get('A.md')].sort()) === JSON.stringify([['Both.md', 1], ['PIN.md', 0.3], ['Ship Pipeline.md', 0.3]]), 'mentions: whole file names only, a link outweighs a mention of the same file ' + JSON.stringify([...on.get('A.md')]))
+  ok([...on.get('one/n.md').keys()].join() === 'one/AGENTS.md' && on.get('three/n.md').size === 0, 'mentions: a name several files hold means the one in the same folder, or none')
+  ok([...off.get('A.md').keys()].join() === 'Both.md', 'mentions: off by default, so search ranks by links only')
+  const w = og.pagerank({ files: ['a', 'b', 'c'], out: new Map([['a', new Map([['b', 1], ['c', 0.25]])]]) }, { seeds: ['a'] })
+  ok(Math.abs(w.rank.b / w.rank.c - 4) < 1e-6 && Math.abs(w.rank.a + w.rank.b + w.rank.c - 1) < 1e-9, 'pagerank: rank splits by edge weight and still sums to 1')
+  fs.rmSync(root, { recursive: true, force: true })
+}
+
 // --- (21) lifecycle dry run: promote/demote on top of the one scorer ---
 {
   const os = require('os'), cp = require('child_process')
@@ -1123,9 +1140,9 @@ console.log(JSON.stringify(out))`)
   put('canon/A.md', 'canon', '[[wide]]')
   put('canon/B.md', 'canon', '[[one-folder]]')
   put('canon/C.md', 'canon', '[[A]] [[B]] [[one-folder]]', 90)          // cites, nobody cites it, old
-  put('canon/D.md', 'canon', 'Hector (GOLD) ruling [[wide]]', 90)                // uncited, old, holds a ruling
+  put('canon/D.md', 'canon', 'Hector (GOLD) ruling [[wide]]', 91)                // uncited, old, holds a ruling
   put('canon/E.md', 'canon', '[[one-folder]]', 3)                              // uncited, just changed
-  put('law/F.md', 'canon', '[[wide]]', 90)
+  put('law/F.md', 'canon', '[[wide]]', 92)
   put('notes/wide.md', 'vault', 'x')                                    // cited from canon/ and law/
   put('notes/one-folder.md', 'vault', 'x')                              // cited twice, from canon/ only
   put('notes/loner.md', 'vault', '[[loner2]]'); put('notes/loner2.md', 'vault', '[[loner]]') // cite only each other
@@ -1136,15 +1153,33 @@ console.log(JSON.stringify(out))`)
   const r = lc.grade(mapOf(), { now: NOW }); const list = k => r[k].map(x => x.file).sort().join()
   ok(list('promote') === 'notes/wide.md', 'lifecycle: promotes the note canon cites from two folders (' + list('promote') + ')')
   ok(list('near') === 'notes/one-folder.md' && r.near[0].score >= r.bar.promote, 'lifecycle: one folder (plus a mirror copy) is not enough; a closed pair of notes scores nothing')
-  ok(list('demote') === 'canon/C.md,canon/D.md,law/F.md', 'lifecycle: demotes uncited canon that is also old (' + list('demote') + ')')
+  ok(list('demote') === 'canon/C.md,law/F.md', 'lifecycle: demotes uncited canon that is also old (' + list('demote') + ')')
   ok(list('watch') === 'canon/E.md', 'lifecycle: uncited but just changed is watched, never demoted on links alone')
   ok(r.bar.demote < r.bar.promote && [...r.promote, ...r.demote].every(x => /bar/.test(x.why) && /needed/.test(x.why)), 'lifecycle: hysteresis, and every move says why')
   ok(r.demote.every(x => x.score === 0), 'lifecycle: a canon file gets no score from being its own seed')
+  ok(list('held') === 'canon/D.md' && /GOLD/.test(r.held[0].why), 'lifecycle: a file with a GOLD ruling is held, never a demotion (' + list('held') + ')')
   const h = lc.handpickCheck(mapOf(), r)
-  ok(h.picks === 1 && h.promoted === 0 && h.missed === 1 && h.reached === 0 && h.demoted === 3 && h.demotedWithGold === 1, 'lifecycle: the handpick check counts misses and rulings it would demote ' + JSON.stringify(h))
+  ok(h.picks === 1 && h.promoted === 0 && h.missed === 1 && h.reached === 0 && h.demoted === 2 && h.demotedWithGold === 0 && h.held === 1, 'lifecycle: the handpick check counts misses, demotions and held rulings ' + JSON.stringify(h))
   const bare = mapOf(); bare.nodes = bare.nodes.filter(n => /E|D/.test(n.title))
   const b = lc.grade(bare, { now: NOW })
   ok(b.promote.length + b.demote.length + b.watch.length === 0, 'lifecycle: with no citations inside canon there is no bar, so nothing moves')
+
+  // edit dates: a shared file time is a batch write, so the date the text states stands in, if any
+  const dv = path.join(tmp, 'dates'), at = (f, body, days) => { fs.mkdirSync(dv, { recursive: true }); fs.writeFileSync(path.join(dv, f), body); const s = (NOW - days * DAY) / 1000; fs.utimesSync(path.join(dv, f), s, s) }
+  at('own.md', 'x 2026-01-01', 40); at('hub.md', '[[cited]] [[cited2]]', 2); at('cited.md', '[[cited2]]', 3); at('cited2.md', '[[cited]]', 4)
+  at('stated.md', 'a 2026-10-01, b 2026-10-20, plan 2027-06-01', 35); at('silent.md', 'no date', 35)
+  at('copied.md', 'since 2026-09-01', 10); at('copied2.md', 'x', 10)
+  const names = ['own.md', 'hub.md', 'cited.md', 'cited2.md', 'stated.md', 'silent.md', 'copied.md', 'copied2.md'], ed = lc.editDates(dv, [...names, 'gone.md'])
+  ok(ed['own.md'].from === 'file time' && ed['own.md'].edited === NOW - 40 * DAY, 'editDates: a file time of its own is the edit date')
+  ok(ed['stated.md'].edited === Date.UTC(2026, 9, 20), 'editDates: in a batch write, the newest date the text states stands in; a later plan date does not')
+  ok(ed['silent.md'].edited === null && ed['gone.md'].edited === null, 'editDates: no stated date, or no file, is unknown')
+  const dm = { version: 1, signature: 'd', root: dv, bridge: {}, nodes: names.map((file, i) => ({ id: 'd' + i, title: file, tier: 'canon', aliases: { en: [], zh: [] }, primary: { file, line: 1, tier: 'canon' }, locations: [{ file, line: 1, tier: 'canon' }] })) }
+  const dr = lc.grade(dm, { now: NOW }), got = k => dr[k].map(x => x.file).sort().join()
+  ok(got('demote') === 'own.md,stated.md' && got('watch') === 'copied.md,copied2.md,hub.md,silent.md', 'lifecycle: no edit date, or a recent write over an old stated date, is only watched (' + got('demote') + ' / ' + got('watch') + ')')
+  // mentions reach the grader: named in running text by canon in two folders is two weak citations
+  put('notes/named.md', 'vault', 'x'); put('canon/A.md', 'canon', '[[wide]] see named.md'); put('law/F.md', 'canon', '[[wide]] and named.md', 92)
+  const mr = lc.grade(mapOf(), { now: NOW }), nx = [...mr.promote, ...mr.near].find(x => x.file === 'notes/named.md')
+  ok(nx && nx.citedBy.length === 2 && nx.score > 0 && nx.score < [...mr.promote, ...mr.near].find(x => x.file === 'notes/wide.md').score && mr.counts.mentions === 2, 'lifecycle: a plain-text mention is a citation, weaker than a link')
 
   // the CLI end to end: report + log, once per change, vault untouched
   const home = path.join(tmp, 'home'), navFile = path.join(tmp, 'nav.js'), mapFile = path.join(tmp, 'map.json')

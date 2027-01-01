@@ -44,31 +44,66 @@ function checkMap(map) {
 // ---- link graph over vault files ----
 // Edges: [[Wiki Link]] / [[Wiki Link|label]] / [[Wiki Link#heading]] resolved by file name,
 // and [text](relative/path.md) resolved against the linking file's folder. Self-links dropped.
-function linkGraph(root, files) {
+// mentions: a file name written in running text ("see PIN.md") is a weaker edge. Each pair counts
+// once, at its best class. A name held by several files (AGENTS.md, sources.md) means the one in the
+// same folder or none; `copies` (mirror files) are never what a name means.
+// out: file → Map(target → weight).
+const EDGE = { link: 1, mention: 0.3 }
+const NAME_MAX = 120
+const nfc = s => s.normalize('NFC')
+
+// Files named in text by their full name, extension included: the longest known name that ends at
+// each ".md" and does not start inside a word, so "Ship Pipeline.md" is not also "Pipeline.md".
+function mentionsIn(text, resolve) {
+  const t = nfc(text), hits = new Set()
+  for (const m of t.matchAll(/\.md(?![\p{L}\p{N}_-])/gu)) {
+    const end = m.index + 3
+    for (let i = Math.max(0, end - NAME_MAX); i < m.index; i++) {
+      if (i > 0 && /[\p{L}\p{N}_-]/u.test(t[i]) && /[\p{L}\p{N}_-]/u.test(t[i - 1])) continue
+      const to = resolve(t.slice(i, end))
+      if (to !== undefined) { if (to) hits.add(to); break }
+    }
+  }
+  return hits
+}
+
+function linkGraph(root, files, { mentions = false, copies = new Set() } = {}) {
   const set = new Set(files)
+  const byFile = new Map()
+  if (mentions) for (const f of files) if (!copies.has(f)) { const b = nfc(path.basename(f)); byFile.set(b, [...byFile.get(b) || [], f]) }
+  // → the file a name means when written in `from`; null = a known name that means no single file.
+  const named = from => name => {
+    const c = byFile.get(name)
+    return c && (c.find(x => path.posix.dirname(x) === path.posix.dirname(from)) || (c.length === 1 ? c[0] : null))
+  }
   const byName = new Map()
   for (const f of files) { const b = key(path.basename(f, '.md')); if (!byName.has(b)) byName.set(b, f) }
-  const out = new Map(files.map(f => [f, new Set()]))
+  const out = new Map(files.map(f => [f, new Map()]))
   for (const f of files) {
     let t
     try { t = fs.readFileSync(path.join(root, f), 'utf8') } catch { continue }
     for (const m of t.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
       const to = byName.get(key(m[1].replace(/\.md$/, '')))
-      if (to && to !== f) out.get(f).add(to)
+      if (to && to !== f) out.get(f).set(to, EDGE.link)
     }
     for (const m of t.matchAll(/\]\(([^)\s]+?\.md)(?:#[^)]*)?\)/g)) {
       if (/^[a-z]+:/i.test(m[1])) continue
       let rel
       try { rel = path.posix.normalize(path.posix.join(path.posix.dirname(f), decodeURIComponent(m[1]))) } catch { continue }
-      if (set.has(rel) && rel !== f) out.get(f).add(rel)
+      if (set.has(rel) && rel !== f) out.get(f).set(rel, EDGE.link)
     }
+    if (!mentions) continue
+    // Links and web addresses are read above or point elsewhere: they are not mentions.
+    const plain = t.replace(/\[\[[^\]]*\]\]|\]\([^)]*\)|[a-z][a-z0-9+.-]*:\/\/[^\s)>\]]+/gi, ' ')
+    for (const to of mentionsIn(plain, named(f))) if (to !== f && !out.get(f).has(to)) out.get(f).set(to, EDGE.mention)
   }
   return { files, out }
 }
 
 // ---- PageRank with TrustRank seeds ----
 // Power iteration. Teleport goes to the seed set (uniform over all files when there are no seeds);
-// dangling mass goes the same way. Returns rank per file (sums to 1) and authority (rank / max, 0..1).
+// dangling mass goes the same way. A file splits its rank over its edges by weight (Reasonable
+// Surfer); a plain Set of targets weighs 1 each. Returns rank per file (sums to 1) and authority (rank / max, 0..1).
 function pagerank(graph, { seeds = [], d = 0.85, tol = 1e-10, maxIter = 200 } = {}) {
   const files = graph.files, N = files.length
   if (!N) return { rank: {}, authority: {}, iterations: 0 }
@@ -77,7 +112,11 @@ function pagerank(graph, { seeds = [], d = 0.85, tol = 1e-10, maxIter = 200 } = 
   const tele = new Float64Array(N)
   if (seedIdx.length) for (const i of seedIdx) tele[i] = 1 / seedIdx.length
   else tele.fill(1 / N)
-  const outs = files.map(f => [...graph.out.get(f) || []].map(t => idx.get(t)).filter(i => i !== undefined))
+  const outs = files.map(f => {
+    const o = graph.out.get(f) || [], es = (o instanceof Map ? [...o] : [...o].map(t => [t, 1])).map(([t, w]) => [idx.get(t), w]).filter(e => e[0] !== undefined && e[1] > 0)
+    const sum = es.reduce((a, e) => a + e[1], 0)
+    return es.map(([j, w]) => [j, w / sum])
+  })
   let r = Float64Array.from(tele), it = 0
   for (; it < maxIter; it++) {
     const nx = new Float64Array(N)
@@ -85,8 +124,7 @@ function pagerank(graph, { seeds = [], d = 0.85, tol = 1e-10, maxIter = 200 } = 
     for (let i = 0; i < N; i++) {
       const o = outs[i]
       if (!o.length) { dangling += r[i]; continue }
-      const share = r[i] / o.length
-      for (const j of o) nx[j] += share
+      for (const [j, w] of o) nx[j] += r[i] * w
     }
     let diff = 0
     for (let i = 0; i < N; i++) {
@@ -261,6 +299,8 @@ function withProvenance(result, root) {
 function clearCache() { md5Cache.clear() }
 
 // ---- index: the graph + ranks for one navigator map ----
+// Links only. With mention edges (2026-12-31) known-item search on the real canon got no better and the
+// top result of about 3 in 10 real queries changed, so only the lifecycle grader reads mentions.
 // Seeds = files holding canon-tier nodes (dawn-anatomy registers + canon MEMORY.md).
 const RANKS_VERSION = 2 // 2 = carries mtime (freshness); a cache of another version is rebuilt
 function buildRanks(map, root) {
@@ -277,4 +317,4 @@ function buildRanks(map, root) {
   return { version: RANKS_VERSION, signature: map.signature, files: files.length, seeds: seeds.length, edges, iterations: pr.iterations, authority: pr.authority, mtime }
 }
 
-module.exports = { W, RANKS_VERSION, key, checkMap, linkGraph, pagerank, formsOf, bridgeTables, prepare, freshnessOf, matchScore, search, withProvenance, buildRanks, clearCache }
+module.exports = { W, EDGE, RANKS_VERSION, key, checkMap, linkGraph, pagerank, formsOf, bridgeTables, prepare, freshnessOf, matchScore, search, withProvenance, buildRanks, clearCache }

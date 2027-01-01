@@ -13,7 +13,11 @@
 //    demote bar = half of it.
 //  - Second evidence. Promote also needs citations from 2 folders; demote also needs the file itself
 //    to be unchanged for STALE_DAYS (Penguin 4.0: never demote on inbound links alone). A canon file
-//    under the bar but recently changed is "watch".
+//    under the bar but recently changed, or with no edit date, is "watch".
+//  - Edit dates. A file time shared to the minute with another file is a batch write (a copy job),
+//    not an edit. The newest date the file itself states, up to that write, then stands in.
+//  - Rulings. A canon file that holds a line marked GOLD under Hector's name is never a demotion,
+//    whatever its score; it is listed as "held".
 //  - Mirror-tier files are copies of canon, so they are not graded, and a copy is no extra endorser.
 // The handpicks are never an input. handpickCheck() compares the result with them afterwards.
 //
@@ -26,7 +30,7 @@ const path = require('path')
 const os = require('os')
 const og = require('./opengoogle.js')
 
-const VERSION = 1
+const VERSION = 2 // 2 = mention edges, edit dates, rulings held
 const STALE_DAYS = 30
 const MIN_FOLDERS = 2
 const DAY = 86400000
@@ -42,14 +46,35 @@ function tiersOf(map) {
   return tier
 }
 
+const readText = (root, f) => { try { return fs.readFileSync(path.join(root, f), 'utf8') } catch { return '' } }
+const holdsRuling = text => text.split('\n').some(l => /Hector/.test(l) && /\bGOLD\b/.test(l))
+
+// → { file: { written, edited, from } } in ms. written = the file time. edited = that time when it is
+// the file's own, else the newest date the text states up to it, else null.
+function editDates(root, files) {
+  const written = {}, perMinute = new Map(), out = {}
+  for (const f of files) {
+    try { written[f] = fs.statSync(path.join(root, f)).mtimeMs } catch { continue }
+    const m = Math.floor(written[f] / 60000); perMinute.set(m, (perMinute.get(m) || 0) + 1)
+  }
+  for (const f of files) {
+    const w = written[f]
+    if (w === undefined) { out[f] = { written: null, edited: null, from: 'unreadable' }; continue }
+    if (perMinute.get(Math.floor(w / 60000)) === 1) { out[f] = { written: w, edited: w, from: 'file time' }; continue }
+    const stated = (readText(root, f).match(/(?<!\d)20\d\d-\d\d-\d\d(?!\d)/g) || []).concat(path.basename(f).match(/20\d\d-\d\d-\d\d/g) || []).map(d => Date.parse(d)).filter(d => d <= w)
+    out[f] = stated.length ? { written: w, edited: Math.max(...stated), from: 'date in the text' } : { written: w, edited: null, from: 'batch write' }
+  }
+  return out
+}
+
 function grade(map, { now = Date.now(), root = map.root } = {}) {
   const tier = tiersOf(map)
   const files = Object.keys(tier).sort()
   const canon = files.filter(f => tier[f] === 'canon')
-  const graph = og.linkGraph(root, files)
+  const graph = og.linkGraph(root, files, { mentions: true, copies: new Set(files.filter(f => tier[f] === 'mirror')) })
   const citedBy = new Map(files.map(f => [f, []]))
-  let edges = 0
-  for (const [from, tos] of graph.out) for (const to of tos) { edges++; if (tier[from] !== 'mirror') citedBy.get(to).push(from) }
+  let edges = 0, mentions = 0
+  for (const [from, tos] of graph.out) for (const [to, w] of tos) { w === og.EDGE.mention ? mentions++ : edges++; if (tier[from] !== 'mirror') citedBy.get(to).push(from) }
 
   const N = files.length, score = {}
   // No other canon file to start from = nobody to endorse it (an empty seed set would mean "all files").
@@ -61,12 +86,9 @@ function grade(map, { now = Date.now(), root = map.root } = {}) {
   const bar = { promote: median(cited.map(f => score[f])) }
   bar.demote = bar.promote / 2
 
-  const facts = f => {
-    let ageDays = null
-    try { ageDays = Math.floor((now - fs.statSync(path.join(root, f)).mtimeMs) / DAY) } catch {}
-    return { file: f, score: r2(score[f]), citedBy: citedBy.get(f), ageDays }
-  }
-  const promote = [], demote = [], watch = [], near = []
+  const dates = editDates(root, files), days = t => t === null ? null : Math.floor((now - t) / DAY)
+  const facts = f => ({ file: f, score: r2(score[f]), citedBy: citedBy.get(f), ageDays: days(dates[f].edited), ageFrom: dates[f].from })
+  const promote = [], demote = [], watch = [], near = [], held = []
   // No canon file cites another: there is no bar, so nothing may move.
   if (bar.promote > 0) {
     for (const f of files) {
@@ -76,33 +98,35 @@ function grade(map, { now = Date.now(), root = map.root } = {}) {
         const why = `score ${x.score} ${high ? '>=' : '<'} promote bar ${r2(bar.promote)}; cited from ${folders} folder(s), ${MIN_FOLDERS} needed`
         ;(high && wide ? promote : near).push({ ...x, why })
       } else if (tier[f] === 'canon' && score[f] < bar.demote) {
-        const x = facts(f), old = x.ageDays !== null && x.ageDays >= STALE_DAYS
-        const why = `score ${x.score} < demote bar ${r2(bar.demote)}; ${x.ageDays === null ? 'age unknown' : 'unchanged for ' + x.ageDays + ' day(s)'}, ${STALE_DAYS} needed`
-        ;(old ? demote : watch).push({ ...x, why })
+        // The stated date may miss a later edit, so the last write must be old as well.
+        const x = facts(f), old = x.ageDays !== null && x.ageDays >= STALE_DAYS && days(dates[f].written) >= STALE_DAYS
+        const why = `score ${x.score} < demote bar ${r2(bar.demote)}; ${x.ageDays === null ? 'edit date unknown' : `last edit ${x.ageDays} day(s) ago (${x.ageFrom}), last write ${days(dates[f].written)}`}, ${STALE_DAYS} needed`
+        if (old && holdsRuling(readText(root, f))) held.push({ ...x, why: why + '; holds a GOLD ruling, never demoted' })
+        else (old ? demote : watch).push({ ...x, why })
       }
     }
   }
   const byScore = (a, b) => b.score - a.score || (a.file < b.file ? -1 : 1)
-  for (const l of [promote, demote, watch, near]) l.sort(byScore)
+  for (const l of [promote, demote, watch, near, held]) l.sort(byScore)
   return {
     version: VERSION, dryRun: true, signature: map.signature, at: new Date(now).toISOString(),
-    counts: { files: N, edges, canon: canon.length, mirror: files.filter(f => tier[f] === 'mirror').length, vault: files.filter(f => tier[f] === 'vault').length,
+    counts: { files: N, edges, mentions, canon: canon.length, mirror: files.filter(f => tier[f] === 'mirror').length, vault: files.filter(f => tier[f] === 'vault').length,
       canonCitedByCanon: cited.length, vaultCitedByCanon: promote.length + near.length },
     bar: { promote: r2(bar.promote), demote: r2(bar.demote), staleDays: STALE_DAYS, minFolders: MIN_FOLDERS },
-    promote, demote, watch, near,
+    promote, demote, watch, near, held,
   }
 }
 
 // Compare a report with the handpicks. Two questions, misses included:
 //  - of the notes Hector reacted to, how many would the score promote, or reach at all?
 //  - of the canon files it would demote, how many hold a ruling marked GOLD under Hector's name?
+//    Zero by rule since version 2, so it only tests the rule; `held` says how many the rule kept.
 function handpickCheck(map, report, { root = map.root } = {}) {
-  const text = f => { try { return fs.readFileSync(path.join(root, f), 'utf8') } catch { return '' } }
+  const text = f => readText(root, f)
   const picks = Object.keys(tiersOf(map)).filter(f => f.startsWith(PICKS_DIR) && /^---\n[\s\S]*?^reaction:\s*\S/m.test(text(f)))
   const has = list => { const s = new Set(list.map(x => x.file)); return picks.filter(f => s.has(f)).length }
-  const gold = f => text(f).split('\n').some(l => /Hector/.test(l) && /\bGOLD\b/.test(l))
   const promoted = has(report.promote)
-  return { picks: picks.length, promoted, missed: picks.length - promoted, reached: promoted + has(report.near), demoted: report.demote.length, demotedWithGold: report.demote.filter(x => gold(x.file)).length }
+  return { picks: picks.length, promoted, missed: picks.length - promoted, reached: promoted + has(report.near), demoted: report.demote.length, demotedWithGold: report.demote.filter(x => holdsRuling(text(x.file))).length, held: report.held.length }
 }
 
 const homeDir = () => process.env.OPENGOOGLE_HOME || path.join(os.homedir(), '.opengoogle')
@@ -138,10 +162,10 @@ function run({ nav = require(require('./cli.js').navigatorPath()), now = Date.no
   return { report, logged: moved }
 }
 
-module.exports = { VERSION, STALE_DAYS, MIN_FOLDERS, tiersOf, grade, handpickCheck, latest, due, run }
+module.exports = { VERSION, STALE_DAYS, MIN_FOLDERS, tiersOf, editDates, grade, handpickCheck, latest, due, run }
 
 if (require.main === module) {
   const { report: r, logged } = run()
-  console.log(JSON.stringify({ dryRun: true, at: r.at, ...r.counts, bar: r.bar, promote: r.promote.length, demote: r.demote.length, watch: r.watch.length, near: r.near.length, handpicks: r.handpicks, logged }))
-  if (process.argv.includes('--list')) for (const k of ['promote', 'near', 'demote', 'watch']) for (const x of r[k]) console.log(`${k}\t${x.file}\t${x.why}`)
+  console.log(JSON.stringify({ dryRun: true, at: r.at, ...r.counts, bar: r.bar, promote: r.promote.length, demote: r.demote.length, watch: r.watch.length, near: r.near.length, held: r.held.length, handpicks: r.handpicks, logged }))
+  if (process.argv.includes('--list')) for (const k of ['promote', 'near', 'demote', 'held', 'watch']) for (const x of r[k]) console.log(`${k}\t${x.file}\t${x.why}`)
 }
