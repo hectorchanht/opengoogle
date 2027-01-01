@@ -110,8 +110,9 @@ const latestFile = () => path.join(homeDir(), 'lifecycle-latest.json')
 const logFile = () => path.join(homeDir(), 'lifecycle-log.jsonl')
 function latest() { try { return JSON.parse(fs.readFileSync(latestFile(), 'utf8')) } catch { return null } }
 
-// Is the last report about another canon (or another version of these rules)?
-function due(map) { const l = latest(); return !l || l.signature !== map.signature || l.version !== VERSION }
+// Is the last report about another canon, or from older rules? A newer report is not due: the board
+// keeps this module in memory, and after an update it must not ask for the same run every minute.
+function due(map) { const l = latest(); return !l || l.signature !== map.signature || !(l.version >= VERSION) }
 
 function run({ nav = require(require('./cli.js').navigatorPath()), now = Date.now() } = {}) {
   const map = nav.read()

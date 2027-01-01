@@ -1157,6 +1157,8 @@ console.log(JSON.stringify(out))`)
   ok(shot() === before, 'lifecycle: dry run leaves every vault file as it was')
   const keep = process.env.OPENGOOGLE_HOME; process.env.OPENGOOGLE_HOME = home
   ok(lc.due(mapOf()) === false && lc.due({ ...mapOf(), signature: 's2' }) === true, 'lifecycle: due only when the canon changed')
+  const lf = path.join(home, 'lifecycle-latest.json'), as = v => { fs.writeFileSync(lf, JSON.stringify({ signature: 's1', version: v })); return lc.due(mapOf()) }
+  ok(as(lc.VERSION + 1) === false && as(lc.VERSION - 1) === true && as(undefined) === true, 'lifecycle: older rules are due, a newer report is not')
   if (keep === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = keep
   fs.rmSync(tmp, { recursive: true, force: true })
 }
