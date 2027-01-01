@@ -202,6 +202,24 @@ function matchScore(f, a) {
   return 0
 }
 
+// Text for the last-resort word match: key() glues Latin to Han ("唔好generic"), so they are parted again,
+// and a plural is read as its singular (Harman's S-stemmer, the plain -s case).
+const SEAM = /(?<=\p{Script=Han})(?=[^\p{Script=Han}\s])|(?<=[^\p{Script=Han}\s])(?=\p{Script=Han})/gu
+const wordText = k => ' ' + k.replace(SEAM, ' ').replace(/(?<![\p{L}\p{N}])([a-z]{2,}[^suiy\P{L}])s(?![\p{L}\p{N}])/gu, '$1') + ' '
+// The query is split on spaces first: 經 律 is two words, though key() would glue them.
+// One word alone is no evidence here: the form match already covers it.
+function wordsOf(q) {
+  const out = new Set(String(q || '').split(/\s+/).flatMap(p => wordText(key(p)).split(' ')).filter(w => w && !STOP.has(w)))
+  return out.size > 1 ? [...out] : []
+}
+const holds = (text, w) => text.includes(hasHan(w) ? w : ' ' + w + ' ')
+// Every word of the query stands somewhere in the rule (title, aliases, body), apart and in any order:
+// 8, up to 14 by the share of words its names hold. Always below a phrase in the body (15).
+function wordScore(words, names, body) {
+  if (!words.length || !words.every(w => holds(names, w) || holds(body, w))) return 0
+  return 8 + 6 * words.filter(w => holds(names, w)).length / words.length
+}
+
 const TIER_BOOST = { canon: 8, mirror: 4, vault: 0 }
 const W = { authority: 12, locations: 1, locationsCap: 4, freshness: 4, halfLifeDays: 30 }
 const DAY = 86400000
@@ -222,18 +240,19 @@ const prepared = new WeakMap()
 function prepare(map) {
   let p = prepared.get(map)
   if (!p) {
-    p = { tables: bridgeTables(map), names: (map.nodes || []).map(n => [key(n.title), ...n.aliases.en, ...n.aliases.zh]) }
+    const names = (map.nodes || []).map(n => [key(n.title), ...n.aliases.en, ...n.aliases.zh]), bodies = (map.nodes || []).map(n => key(n.takeaway))
+    p = { tables: bridgeTables(map), names, bodies, nameWords: names.map(a => wordText(a.join(' | '))), bodyWords: bodies.map(wordText) }
     prepared.set(map, p)
   }
   return p
 }
 
-// Rank every node for q. Score = match × form weight + tier + authority + mirrors + freshness.
+// Rank every node for q (a node id finds that node). Score = match × form weight + tier + authority + mirrors + freshness.
 // A bridged form's weight falls with how many nodes it names (its df): a bridge term that
 // tags hundreds of nodes ("gate" → one Cantonese phrase) carries almost no signal; a
 // specific one (注意力閘 ↔ attention gate) carries nearly as much as the query itself.
 function search(map, ranks, q, { limit = 10, now = Date.now() } = {}) {
-  const { tables, names } = prepare(map)
+  const { tables, names, bodies, nameWords, bodyWords } = prepare(map)
   const forms = [...formsOf(q, tables).values()]
   if (!forms.length) return { query: q, forms: [], results: [] }
   const nodes = map.nodes || []
@@ -246,6 +265,7 @@ function search(map, ranks, q, { limit = 10, now = Date.now() } = {}) {
   }
   const auth = (ranks && ranks.authority) || {}
   const mtime = (ranks && ranks.mtime) || {}
+  const words = wordsOf(q), id = String(q).trim()
   const scored = []
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]
@@ -254,10 +274,12 @@ function search(map, ranks, q, { limit = 10, now = Date.now() } = {}) {
       const s = matchScore(f.form, a) * f.weight
       if (s > best) { best = s; bestForm = f }
     }
-    if (!best && n.takeaway) {
-      const tk = key(n.takeaway)
+    if (n.id === id) { best = 100; bestForm = { ...forms[0], how: 'id' } } // agents quote a result by its id
+    if (!best && bodies[i]) {
+      const tk = bodies[i]
       for (const f of forms) if (f.form.length >= 2 && tk.includes(f.form) && 15 * f.weight > best) { best = 15 * f.weight; bestForm = { ...f, how: f.how + '+takeaway' } }
     }
+    if (!best && (best = wordScore(words, nameWords[i], bodyWords[i]))) bestForm = { ...forms[0], how: 'direct+words' }
     if (!best) continue
     const a = auth[n.primary.file] || 0
     const signals = {

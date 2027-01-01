@@ -10,6 +10,7 @@
 // (21) lifecycle dry run: promote/demote on the same scorer, second evidence, edit dates, held rulings, handpick check, log once per change.
 // (22) mention edges: file names in running text, ambiguous names, weights.
 // (23) generated text: cites nothing, only where it says itself that a job wrote it.
+// (24) dogfood review: words that stand apart in a rule, lookup by node id.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -104,6 +105,7 @@ ok(!/No engine is built yet/.test(i18n.statusBody.en), 'STATUS no longer claims 
 ok(/Turn 1 v1/.test(i18n.statusBody.en) && /第一轉 v1/.test(i18n.statusBody.zh) && /Turn 1 v1/.test(i18n.status.en), 'STATUS names Turn 1 v1 in both languages')
 ok(/freshness/.test(i18n.statusBody.en) && /dogfood/.test(i18n.statusBody.en), 'STATUS names the freshness signal and the dogfood gate')
 ok(/not public|not yet public/i.test(i18n.statusBody.en), 'STATUS says the engine is not public yet (dogfood gate)')
+ok(/dogfood gate was reviewed on 2027-01-01 and passed/.test(i18n.statusBody.en) && /dogfood 閘已於 2027-01-01 覆核並通過/.test(i18n.statusBody.zh) && html.split(i18n.statusBody.en).length === 3, 'STATUS carries the dogfood verdict in both languages, and the page text equals its English entry')
 ok(/<link rel="canonical"/.test(html) && /og:image/.test(html), 'page keeps its canonical link and media card')
 ok(!fs.readdirSync(path.join(__dirname, 'test')).some(f => /canon-nav\.json$|ranks\.json$/.test(f)), 'no real canon index is committed to this public repo')
 
@@ -1144,6 +1146,29 @@ console.log(JSON.stringify(out))`)
   const all = og.linkGraph(root, files, { mentions: true })
   ok(all.out.get('filed.md').has('B.md') && !all.generated.length, 'generated: off by default, so search reads what it read before')
   fs.rmSync(root, { recursive: true, force: true })
+}
+
+// --- (24) dogfood review 2027-01-01: words that stand apart in a rule, and lookup by node id ---
+{
+  const mk = (id, title, takeaway = '') => ({ id, title, tier: 'canon', aliases: { en: [og.key(title)], zh: [] }, takeaway, primary: { file: 'x.md', line: 1, tier: 'canon' }, locations: [{ file: 'x.md', line: 1, tier: 'canon' }] })
+  const m = { version: 1, bridge: {}, nodes: [
+    mk('cn-00000000a1', 'Contracts at boundaries', 'validate at the edge, then fail fast and say it loudly'),
+    mk('cn-00000000a2', 'Loudly does it', 'a job that must never fail in silence'),
+    mk('cn-00000000a3', 'Phrase', 'they fail loudly here'),
+    mk('cn-00000000a4', 'Failure', 'loudly failing'),
+    mk('cn-00000000a6', 'Corner', '唔好generic，badges 有 frames'),
+    mk('cn-00000000a5', '精衛', 'the Jingwei bird fills the sea, a legend'),
+  ] }
+  const hit = q => og.search(m, null, q).results
+  ok(hit('fail loudly').map(r => r.id).join() === 'cn-00000000a3,cn-00000000a2,cn-00000000a1', 'words: a phrase first, then a rule whose title holds one of the words, then body only; "failing" is not "fail"')
+  ok(hit('fail loudly')[1].matched.how === 'direct+words' && hit('fail loudly')[1].signals.match === 11 && hit('fail loudly')[2].signals.match === 8, 'words: labelled +words and always below a phrase in the body')
+  ok(hit('badge frame')[0].id === 'cn-00000000a6' && hit('generic corner')[0].id === 'cn-00000000a6', 'words: a plural is its singular, and Latin glued to Han is still a word')
+  ok(hit('fail loudly tomorrow').length === 0, 'words: one word missing is still a miss (it reaches the miss log)')
+  ok(hit('精衛 legend')[0].id === 'cn-00000000a5', 'words: Han and Latin words match apart')
+  ok(hit('the edge of silence').length === 0, 'words: stop words do not fill a gap')
+  const byId = hit('cn-00000000a4')
+  ok(byId.length === 1 && byId[0].id === 'cn-00000000a4' && byId[0].matched.how === 'id', 'a node id finds exactly that node')
+  ok(hit('cn').length === 0, 'part of an id finds nothing')
 }
 
 // --- (21) lifecycle dry run: promote/demote on top of the one scorer ---
