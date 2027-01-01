@@ -17,7 +17,7 @@ Measured on 2027-01-01 from products.json, robots.txt and the sitemaps:
 
 - 71 sites, 2,236 pages listed.
 - Two sites hold 80% of the pages: RealUFO 1,030 and GlobalNewsShorts 761.
-- 24 sites gave no readable sitemap. Some answer `/sitemap.xml` with an HTML page.
+- 24 sites have no sitemap: `/sitemap.xml` answers 404.
 - Some sitemaps list pages on the product's own domain, not on `dawnstudio.app` (GlobalNewsShorts, MoneyRate).
 
 ## Rules that follow
