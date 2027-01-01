@@ -7,7 +7,7 @@
 // (16) coverage burn 6: path-style wikilinks (B9), pagerank params, corrupt ranks cache, stop words, tier boosts.
 // (17) coverage burn 7: STALE output, default navigator path, ranks-cache write failures (B10), contract holes (B11), link syntaxes (B12), emoji titles (B13).
 // (18) coverage burn 8: mixed-script titles (B14), long source lines (B15), takeaway word bounds (B16), analytics batching/fallbacks and two privacy holes (B17, B18).
-// (20) lifecycle dry run: promote/demote on the same scorer, second evidence, handpick check, log once per change.
+// (21) lifecycle dry run: promote/demote on the same scorer, second evidence, handpick check, log once per change.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
 'use strict'
@@ -17,6 +17,10 @@ const og = require('./engine/opengoogle.js')
 
 let failed = 0, passed = 0
 function ok(cond, name) { if (cond) passed++; else { failed++; console.error('FAIL ' + name) } }
+
+// One-node builders for hand-made maps
+const mk = (id, title, zh = []) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }] })
+const node = (id, title, extra) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
 
 const ROOT = path.join(__dirname, 'test', 'fixture-vault')
 const map = JSON.parse(fs.readFileSync(path.join(__dirname, 'test', 'fixture-nav.json'), 'utf8'))
@@ -360,7 +364,6 @@ module.exports = { VAULT: map.root, read: () => map, rebuild() { fs.appendFileSy
   ok(og.matchScore('注意', '注意力閘') === 70, 'matchScore: a 2-char Han query inside an alias matches (70, short penalty)')
 
   // search(): bridged form weight and df
-  const mk = (id, title, zh = []) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }] })
   const bm = { version: 1, bridge: { 'focus': ['專注'], 'orphan': ['孤兒'] }, nodes: [mk('b1', 'Deep Focus'), mk('b2', 'Focus Mode'), mk('b3', 'Other', ['專注'])] }
   const bs = og.search(bm, {}, '專注')
   const bf = bs.forms.find(f => f.form === 'focus')
@@ -488,7 +491,6 @@ process.exit(${code})`
   const os = require('os')
   const vm = require('vm')
   const { spawnSync } = require('child_process')
-  const mk = (id, title, zh = []) => ({ id, title, tier: 'vault', aliases: { en: [og.key(title)], zh }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }] })
 
   // B7: key() removes the space between Latin and Han ("deploy gate 注意力" → "deploy gate注意力"), and the
   //     direct form then has Han in it, so matchScore() never word-matches its Latin part. A mixed query
@@ -802,7 +804,6 @@ process.exit(${code})`
 {
   const os = require('os')
   const vm = require('vm')
-  const node = (id, title, extra) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
   const mapOf = (...nodes) => ({ version: 1, signature: 'b8', bridge: {}, nodes })
   const ids = (m, q) => og.search(m, null, q).results.map(r => r.id)
 
@@ -984,7 +985,6 @@ console.log(JSON.stringify(out))`)
 {
   const os = require('os')
   const vm = require('vm')
-  const node = (id, title, extra) => ({ id, title, tier: 'vault', aliases: { en: [], zh: [] }, primary: { file: id + '.md', line: 1 }, locations: [{ file: id + '.md', line: 1, tier: 'vault' }], ...extra })
   const mapOf = (nodes, bridge = {}) => ({ version: 1, signature: 'b9', bridge, nodes })
 
   // checkMap: each field the engine reads is required on its own, not only all of them at once
@@ -1106,7 +1106,7 @@ console.log(JSON.stringify(out))`)
   ok(c.capture.click === true, 'analytics: clicks are read in the capture phase, so a handler that stops the event does not hide them')
 }
 
-// --- (20) lifecycle dry run: promote/demote on top of the one scorer ---
+// --- (21) lifecycle dry run: promote/demote on top of the one scorer ---
 {
   const os = require('os'), cp = require('child_process')
   const src = fs.readFileSync(path.join(__dirname, 'engine', 'lifecycle.js'), 'utf8')
