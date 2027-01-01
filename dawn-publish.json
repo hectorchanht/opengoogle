@@ -1,9 +1,16 @@
 {
-  "host": "opengoogle.dawnstudio.app",
-  "functions": [],
+  "host": "dawnfind.dawnstudio.app",
+  "functions": [
+    "/api/miss"
+  ],
   "private": [
     "engine/cli.js",
-    "engine/lifecycle.js"
+    "engine/lifecycle.js",
+    "engine/opengoogle.js",
+    "find/build.js",
+    "find/test.js",
+    "find/package.json",
+    "find/package-lock.json"
   ],
   "public": {},
   "offline": true

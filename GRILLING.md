@@ -1,11 +1,11 @@
 # Turn 2: what the public searches, and where
 
-Decided 2027-01-01. This is the scope for the first public version. It is not built yet.
+Decided 2027-01-01. This is the scope for the first public version. Built and launched the same day; how it is built is in [README.en.md](README.en.md).
 
 ## Decisions
 
 1. **What is searched: every public Dawn page.** The list of sites comes from https://dawnstudio.app/products.json, the pages from each site's sitemap. No outside sites, no visitor's own notes, and nothing from Dawn's private canon or vault.
-2. **Public name: DawnFind**, at `dawnfind.dawnstudio.app`. OpenGoogle stays the name of the founding project and of this repo. The name is checked once more before launch.
+2. **Public name: DawnFind**, at `dawnfind.dawnstudio.app`. OpenGoogle stays the name of the founding project and of this repo. The name was checked once more before launch (2027-01-01).
 3. **Surface: one search box.** The query is in the URL (`?q=`), so a search can be shared. It is readable without an account. There is no API in the first version.
 4. **Every result says why it ranks.** It shows its signals (match, authority, freshness) and links to its source page.
 5. **No human step.** A scheduled job reads the sitemaps, builds the map and publishes it as a static file.
@@ -22,7 +22,7 @@ Measured on 2027-01-01 from products.json, robots.txt and the sitemaps:
 
 ## Rules that follow
 
-- **One engine.** The public map has the shape `checkMap` accepts and is ranked by `engine/opengoogle.js`. There is no second scorer. The engine reads files with Node today, so the ranking part has to be separated from the file part before a browser can run it.
+- **One engine.** The public map has the shape `checkMap` accepts and is ranked by `engine/opengoogle.js`. There is no second scorer. `engine/rank.js` holds the scorer without file access; `engine/opengoogle.js` adds the vault's files.
 - **Large sites do not fill the page.** At most two results from one site in the first ten, then "more from this site".
 - **A site without a sitemap is still found.** Its home page goes in, and the build lists it as missing a sitemap. Only XML with a `<urlset>` or `<sitemapindex>` counts as a sitemap.
 - **Hosts are an allowlist.** A page is read only if its host is in products.json, or is the domain that such a site redirects to or names as canonical.

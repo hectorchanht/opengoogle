@@ -9,5 +9,7 @@ jobs:
         with:
           node-version: 20
       - run: node test.js
+      - name: DawnFind map builder
+        run: npm ci --prefix find --no-audit --no-fund && node --test find/test.js
       - name: Dawn Chrome check (shared header/footer, fetched from dawnstudio.app)
         run: node scripts/dawn-chrome.mjs check

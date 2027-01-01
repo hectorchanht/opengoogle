@@ -10,6 +10,7 @@
 // (21) lifecycle dry run: promote/demote on the same scorer, second evidence, edit dates, held rulings, handpick check, log once per change.
 // (22) mention edges: file names in running text, ambiguous names, weights.
 // (23) generated text: cites nothing, only where it says itself that a job wrote it.
+// (25) DawnFind: the page script, spreading over sites, what is kept of a search, the published map.
 // (24) dogfood review: words that stand apart in a rule, lookup by node id.
 // The fixture map test/fixture-nav.json was produced by the real navigator from test/fixture-vault;
 // test-live.js runs the same acceptance against the real vault on Dawn's machine.
@@ -101,16 +102,14 @@ ok(fake.results[0].provenance[1].stale === 'file missing' && fake.results[0].pro
 // --- (7) the public page tells the truth ---
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8')
 const i18n = JSON.parse(/const I18N=(\{.*?\});\n/s.exec(html)[1])
-ok(!/No engine is built yet/.test(i18n.statusBody.en), 'STATUS no longer claims no engine exists')
-ok(/Turn 1 v1/.test(i18n.statusBody.en) && /第一轉 v1/.test(i18n.statusBody.zh) && /Turn 1 v1/.test(i18n.status.en), 'STATUS names Turn 1 v1 in both languages')
-ok(/freshness/.test(i18n.statusBody.en) && /dogfood/.test(i18n.statusBody.en), 'STATUS names the freshness signal and the dogfood gate')
-ok(/not public|not yet public/i.test(i18n.statusBody.en), 'STATUS says the engine is not public yet (dogfood gate)')
-ok(/dogfood gate was reviewed on 2027-01-01 and passed/.test(i18n.statusBody.en) && /dogfood 閘已於 2027-01-01 覆核並通過/.test(i18n.statusBody.zh) && html.split(i18n.statusBody.en).length === 3, 'STATUS carries the dogfood verdict in both languages, and the page text equals its English entry')
+ok(/Turn 2 v1 is live/.test(i18n.statusBody.en) && /第二轉 v1 已於 2027-01-01 上線/.test(i18n.statusBody.zh), 'STATUS names Turn 2 v1 as live in both languages')
+ok(/Turn 1 v1/.test(i18n.statusBody.en) && /freshness/.test(i18n.statusBody.en) && /dogfood gate/.test(i18n.statusBody.en), 'STATUS names the engine, its freshness signal and the dogfood gate')
 for (const l of ['en', 'zh']) {
-  ok(/DawnFind/.test(i18n.r1[l]) && /DawnFind/.test(i18n.statusBody[l]), 'ROADMAP and STATUS both name the Turn 2 scope (' + l + ')')
-  ok(!/to be grilled|being decided next|再 grill|下一步為訂定/.test(i18n.r1[l] + i18n.statusBody[l]), 'neither still says the Turn 2 scope is undecided (' + l + ')')
+  ok(/DawnFind/.test(i18n.r1[l]) && /2027-01-01/.test(i18n.r1[l]) && /DawnFind/.test(i18n.statusBody[l]), 'ROADMAP and STATUS both name what Turn 2 shipped (' + l + ')')
+  ok(!/not public|not built|next is|未公開|尚未建造/.test(i18n.r1[l] + i18n.statusBody[l]), 'neither still says the search is not public (' + l + ')')
 }
-ok(html.split(i18n.r1.en).length === 3, 'the ROADMAP Turn 2 line on the page equals its English entry')
+for (const k of ['statusBody', 'r1']) ok(html.split(i18n[k].en).length === 3, 'the text of ' + k + ' on the page equals its English entry')
+ok(!/OpenGoogle/.test(html.replace(/OpenGoogleRank/g, '')), 'the public page does not carry the founding name')
 ok(/<link rel="canonical"/.test(html) && /og:image/.test(html), 'page keeps its canonical link and media card')
 ok(!fs.readdirSync(path.join(__dirname, 'test')).some(f => /canon-nav\.json$|ranks\.json$/.test(f)), 'no real canon index is committed to this public repo')
 
@@ -964,7 +963,7 @@ console.log(JSON.stringify(out))`)
   ok(repoOnly.includes('/engine/cli.js') && repoOnly.includes('/test/fixture-nav.json') && repoOnly.some(f => f.startsWith('/.planning/')), 'publish gate: the walk sees the private files (' + repoOnly.length + ')')
   let bad = wrong(repoOnly.map(encodeURI), false)
   ok(bad.length === 0, 'publish gate: every repo-only file answers 404: ' + bad.join(' '))
-  bad = wrong(['/engine/cli', '/engine/cli.js/', '/engine/cli%2Ejs', '//engine/cli.js', '/engine/', '/engine/opengoogle.js/../cli.js', '/engine/cli.js?x=/og.png', '/og.png/../test.js', '/og.pngx', '/README', '/nope'], false)
+  bad = wrong(['/engine/cli', '/engine/cli.js/', '/engine/cli%2Ejs', '//engine/cli.js', '/engine/', '/engine/rank.js/../cli.js', '/engine/cli.js?x=/og.png', '/og.png/../test.js', '/og.pngx', '/README', '/nope'], false)
   ok(bad.length === 0, 'publish gate: other spellings of private paths, look-alikes and unknown paths answer 404 too: ' + bad.join(' '))
 
   // the site itself
@@ -1174,6 +1173,51 @@ console.log(JSON.stringify(out))`)
   const byId = hit('cn-00000000a4')
   ok(byId.length === 1 && byId[0].id === 'cn-00000000a4' && byId[0].matched.how === 'id', 'a node id finds exactly that node')
   ok(hit('cn').length === 0, 'part of an id finds nothing')
+}
+
+// --- (25) DawnFind: the page's script on a small map, its privacy rules, and the published map itself ---
+{
+  const vm = require('vm'), os = require('os'), cp = require('child_process'), df = require('./dawnfind.js'), rank = require('./engine/rank.js')
+  ok(og.search === rank.search && og.pagerank === rank.pagerank && !/require\(/.test(fs.readFileSync(path.join(__dirname, 'engine/rank.js'), 'utf8')), 'one scorer: the canon search and DawnFind run the same function, and it needs no Node module')
+  const ctx = vm.createContext({}); vm.runInContext(fs.readFileSync(path.join(__dirname, 'engine/rank.js'), 'utf8'), ctx)
+  ok(typeof ctx.OpenGoogleRank.search === 'function', 'engine/rank.js runs in a page, as a global')
+
+  const node = (site, i, title, more = {}) => { const file = `https://${site}.test/${i}`; return { id: site + i, title, tier: 'page', site, aliases: { en: [], zh: [] }, takeaway: '', desc: '', primary: { file, line: 1 }, locations: [{ file, line: 1, tier: 'page' }], a: 0, m: 0, md5: 'x', ...more } }
+  const small = { version: 1, bridge: {}, sites: [], nodes: [...Array.from({ length: 30 }, (_, i) => node('big', i, 'signal report ' + i, { a: 1 })), node('tiny', 1, 'notes', { takeaway: 'one signal report here 免費學習英文' })] }
+  const r = df.find(small, df.ranksOf(small), 'signal report'), s = df.spread(r.results)
+  ok(r.results.findIndex(x => x.node.site === 'tiny') >= 10, 'without spreading, the small site is not in the first ten')
+  ok(s.shown.slice(0, 10).map(x => x.node.site).join() === 'big,big,tiny' && s.more.big.length === 28, 'a large site takes two of the first ten, the small one is there, the rest wait behind "more"')
+  ok(s.shown.length + s.more.big.length === r.results.length, 'spreading loses no result')
+  ok(df.find(small, df.ranksOf(small), 'how do I find the signal report').results.length === 31, 'a question is asked again without its question words when nothing holds it')
+  ok(df.find(small, df.ranksOf(small), '學習免費').results[0]?.node.site === 'tiny', 'Chinese words in another order are asked again as words')
+
+  ok(df.missWords('Zebra joe@x.co 4111 a1b zebra 法律 x').join() === 'zebra,法律', 'miss words: no digit, no @, no repeat, no single letter')
+  ok(df.missWords('a b@c d').length === 0 && df.missWords('４１１ ＠').length === 0 && df.missWords('ab cd ef gh ij kl mn').length === 6, 'miss words: full-width digits count as digits; at most six')
+  ok(df.href('javascript:alert(1)') === null && df.href('https://a.test/') !== null, 'only an https address becomes a link')
+  ok(JSON.stringify(df.marks('A <b>law</b> lawful', 'law')) === JSON.stringify([['A <b>', false], ['law', true], ['</b> lawful', false]]) && df.marks('x', '(((').length === 1, 'marks: whole words only, and a query is never a pattern')
+  ok(Object.keys(df.T.en).join() === Object.keys(df.T.zh).join(), 'every line of the results page exists in both languages')
+  ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(fs.readFileSync(path.join(__dirname, 'dawnfind.js'), 'utf8')), 'page text from the map is never written as markup')
+  ok(!/location\.(href|search)/.test(html.slice(html.indexOf('/* Dawn Analytics — landing')).replace(/new URL\(a\.href, location\.href\)/, '')), 'analytics records the page address without ?q=')
+
+  // the counter: what is stored is a word, a day and a number
+  const src = fs.readFileSync(path.join(__dirname, 'functions/api/miss.js'), 'utf8')
+  const ask = `const calls=[];const DB={prepare:q=>({bind:(...a)=>[q,...a]}),batch:async l=>{calls.push(...l)}};const send=(b,h={},env={DB})=>onRequestPost({env,request:new Request('https://d.test/api/miss',{method:'POST',body:b,headers:h})}).then(r=>r.status);
+    const out=[await send('{"words":["Zebra","a1b","x@y","zebra","法律","two words"]}',{origin:'https://d.test'}),await send('{"words":["x1"]}'),await send('{bad'),await send('{"words":["ok"]}',{origin:'https://evil.test'}),await send('{"words":["ok"]}',{},{}),await send(JSON.stringify({words:['ok'],pad:'x'.repeat(2000)}))];console.log(JSON.stringify({out,calls}))`
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'og-miss-')), 'm.mjs'); fs.writeFileSync(f, src + ask)
+  const m = JSON.parse(cp.execFileSync(process.execPath, [f], { encoding: 'utf8' })); fs.rmSync(path.dirname(f), { recursive: true })
+  ok(m.out.slice(0, 5).join() === '204,204,400,403,503' && m.out[5] !== 204, 'miss counter: bad text, another origin, too much text and a missing store are each refused aloud (' + m.out + ')')
+  ok(m.calls.length === 2 && m.calls.map(c => c[1]).join() === 'zebra,法律' && m.calls.every(c => /^\d{4}-\d\d-\d\d$/.test(c[2]) && c.length === 4), 'miss counter: it stores words and a day, nothing else')
+
+  // the map in this repo is public pages only, whoever committed it
+  const pub = JSON.parse(fs.readFileSync(path.join(__dirname, 'map.json'), 'utf8')), hosts = new Set(pub.sites.map(x => new URL(x.url).host))
+  const files = pub.nodes.flatMap(n => [n.primary.file, ...n.locations.map(l => l.file)])
+  ok(files.every(x => /^https:\/\//.test(x) && hosts.has(new URL(x).host)), 'map.json: every page is on a listed Dawn site')
+  ok(!/\/Users\/|Dawn Knowledge Base|file:\/\//.test(JSON.stringify(pub)), 'map.json: no canon or vault path')
+  ok(pub.nodes.length > 1000 && Math.abs(Math.max(...pub.nodes.map(n => n.a)) - 1) < 1e-6 && pub.builtAt > Date.UTC(2027, 0, 1), 'map.json: ' + pub.nodes.length + ' pages, ranked, dated')
+  const top = q => df.spread(df.find(pub, df.ranksOf(pub), q).results).shown[0]?.node.site
+  ok(top('usd to eur') === 'moneyrate' && top('法律') === 'openlaw', 'map.json: an English and a Chinese search find the page they should (' + top('usd to eur') + ', ' + top('法律') + ')')
+  const ten = df.spread(df.find(pub, df.ranksOf(pub), 'law').results).shown.slice(0, 10).map(x => x.node.site)
+  ok(ten.includes('realufo') && ten.includes('openlaw') && ten.filter(x => x === 'realufo').length <= 2, 'map.json: RealUFO and a small site share the first ten (' + ten + ')')
 }
 
 // --- (21) lifecycle dry run: promote/demote on top of the one scorer ---

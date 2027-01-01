@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /?q=
+Disallow: /api/
+
+Sitemap: https://dawnfind.dawnstudio.app/sitemap.xml

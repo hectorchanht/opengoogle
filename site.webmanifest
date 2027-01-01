@@ -1,7 +1,7 @@
 {
-  "name": "OpenGoogle",
-  "short_name": "OpenGoogle",
-  "description": "OpenGoogle is Dawn's search-and-ranking app: a PageRank-lineage engine, rebuilt Dawn-style — open, inspectable, graded by machine score, editor curation and public handpicks. First turned inward on the Dawn canon itself.",
+  "name": "DawnFind",
+  "short_name": "DawnFind",
+  "description": "Search every public Dawn page from one box: products, research, news and guides. Each result shows why it ranks where it does. No account.",
   "id": "/",
   "start_url": "/",
   "scope": "/",
