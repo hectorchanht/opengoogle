@@ -1,0 +1,29 @@
+{
+  "name": "OpenGoogle",
+  "short_name": "OpenGoogle",
+  "description": "OpenGoogle is Dawn's search-and-ranking app: a PageRank-lineage engine, rebuilt Dawn-style — open, inspectable, graded by machine score, editor curation and public handpicks. First turned inward on the Dawn canon itself.",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0a0a0b",
+  "background_color": "#0a0a0b",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
