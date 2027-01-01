@@ -4,7 +4,7 @@
 
 Dawn's search-and-ranking app. Live: https://opengoogle.dawnstudio.app/
 
-Status: Turn 1 v1 — the engine is the one ranker behind every canon lookup on Dawn's own machine (the Canon Navigator's `query()` and the agent board's `/api/canon/search`), provenance on every result. Not public yet. The dogfood gate passed on 2027-01-01 (1,178 agent lookups in 19 days, 118 with no result); the scope of Turn 2 (outward) is next.
+Status: Turn 1 v1 — the engine is the one ranker behind every canon lookup on Dawn's own machine (the Canon Navigator's `query()` and the agent board's `/api/canon/search`), provenance on every result. Not public yet. The dogfood gate passed on 2027-01-01 (1,178 agent lookups in 19 days, 118 with no result); the scope of Turn 2 (outward) is decided: DawnFind, a search over every public Dawn page, not built yet (see [GRILLING.md](GRILLING.md)).
 
 ## Engine (Turn 1 v1)
 - `engine/opengoogle.js` — ranking: vault link graph (`[[wikilinks]]` + relative `.md` links), PageRank with TrustRank seeds (canon-tier files), bridge-term specificity (a bridge term naming many nodes weighs less), words that stand apart in a rule (last resort, below any phrase match), lookup by node id, freshness (its own small signal: primary file age, 30-day half-life), provenance (file, line, MD5, source line; stale lines flagged, never dropped).

@@ -4,7 +4,7 @@
 
 Dawn 的搜尋與排名 app。線上：https://opengoogle.dawnstudio.app/
 
-狀態：Turn 1 v1 — 此引擎是 Dawn 自家機器上所有 canon 查詢背後的唯一 ranker（Canon Navigator 的 `query()` 及 agent board 的 `/api/canon/search`），每項結果均附 provenance。尚未公開。dogfood gate 已於 2027-01-01 通過（19 日內 agent 查詢 1,178 次，118 次無結果）；下一步為訂定 Turn 2（向外）範圍。
+狀態：Turn 1 v1 — 此引擎是 Dawn 自家機器上所有 canon 查詢背後的唯一 ranker（Canon Navigator 的 `query()` 及 agent board 的 `/api/canon/search`），每項結果均附 provenance。尚未公開。dogfood gate 已於 2027-01-01 通過（19 日內 agent 查詢 1,178 次，118 次無結果）；Turn 2（向外）範圍已定：DawnFind，搜尋所有公開 Dawn 頁面，尚未建造（見 [GRILLING.md](GRILLING.md)）。
 
 ## 引擎（Turn 1 v1）
 - `engine/opengoogle.js` — 排名：vault 連結圖（`[[wikilinks]]` + 相對 `.md` 連結）、帶 TrustRank seed（canon 級檔案）的 PageRank、bridge term 專指度（指向多個 node 的 bridge term 權重較低）、分散於規則內的字詞（最後手段，分數低於任何片語配對）、按 node id 查詢、新鮮度（獨立的小訊號：主檔案的年齡，半衰期 30 日）、provenance（檔案、行號、MD5、來源行；過時的行會標示，絕不刪去）。

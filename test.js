@@ -106,6 +106,11 @@ ok(/Turn 1 v1/.test(i18n.statusBody.en) && /第一轉 v1/.test(i18n.statusBody.z
 ok(/freshness/.test(i18n.statusBody.en) && /dogfood/.test(i18n.statusBody.en), 'STATUS names the freshness signal and the dogfood gate')
 ok(/not public|not yet public/i.test(i18n.statusBody.en), 'STATUS says the engine is not public yet (dogfood gate)')
 ok(/dogfood gate was reviewed on 2027-01-01 and passed/.test(i18n.statusBody.en) && /dogfood 閘已於 2027-01-01 覆核並通過/.test(i18n.statusBody.zh) && html.split(i18n.statusBody.en).length === 3, 'STATUS carries the dogfood verdict in both languages, and the page text equals its English entry')
+for (const l of ['en', 'zh']) {
+  ok(/DawnFind/.test(i18n.r1[l]) && /DawnFind/.test(i18n.statusBody[l]), 'ROADMAP and STATUS both name the Turn 2 scope (' + l + ')')
+  ok(!/to be grilled|being decided next|再 grill|下一步為訂定/.test(i18n.r1[l] + i18n.statusBody[l]), 'neither still says the Turn 2 scope is undecided (' + l + ')')
+}
+ok(html.split(i18n.r1.en).length === 3, 'the ROADMAP Turn 2 line on the page equals its English entry')
 ok(/<link rel="canonical"/.test(html) && /og:image/.test(html), 'page keeps its canonical link and media card')
 ok(!fs.readdirSync(path.join(__dirname, 'test')).some(f => /canon-nav\.json$|ranks\.json$/.test(f)), 'no real canon index is committed to this public repo')
 
