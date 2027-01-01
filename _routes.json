@@ -10,6 +10,7 @@
     "/engine/opengoogle.js",
     "/favicon.svg",
     "/icon-192.png",
-    "/og.png"
+    "/og.png",
+    "/sw.js"
   ]
 }
