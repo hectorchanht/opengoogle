@@ -8,7 +8,7 @@ Status: Turn 2 v1 (2027-01-01). DawnFind searches every public Dawn page in the 
 
 ## DawnFind (Turn 2)
 - `find/build.js` — the map builder: products.json → robots.txt and sitemaps → pages → `map.json`. Hosts are an allowlist (a product's host, where it redirects, what its home page names as canonical); robots.txt and `noindex` are obeyed; header, footer and other template links do not vote. It writes nothing if a check fails or more than a fifth of the pages is gone. `npm ci --prefix find && node find/build.js`.
-- `find/run-local.sh` — runs it every day from Dawn's own machine and pushes `map.json` (GitHub's runners get 403 from three Dawn zones). A failed run keeps the last good map. Install: `find/launchd/install.sh`. `.github/workflows/dawnfind-map.yml` goes red when the live map is over 3 days old.
+- `.github/workflows/dawnfind-map.yml` — runs it every day and commits `map.json`. A red run keeps the last good map. A site that refuses the reader keeps its last good pages, with their own date: today realufo.org, moneyrate.lol and openmusic.lol answer 403 to GitHub's runners, so those three are only refreshed by a run from another network.
 - `index.html`, `dawnfind.js` — the page: one box, `?q=`, signals and source on every result, at most two results per site before "more". It loads `engine/rank.js` and `map.json`, and never scores by itself.
 - `functions/api/miss.js` — counts the words of a search that found nothing: word, day, number, in the D1 table `miss` (binding `DB`). No id, no time, no word with a digit or an `@`.
 - The publish allowlist is `_routes.json`; after adding a site file run `dawn-publish.mjs sync .`.

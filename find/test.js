@@ -132,3 +132,19 @@ test('the written map is what the engine reads, and a product is found in both l
   assert.equal(map.nodes[0].a, 1)
   assert.match(map.nodes[0].md5, /^[0-9a-f]{32}$/)
 })
+
+test('a site that answers 403 keeps its last pages with the date of that read; the next good read replaces them', async () => {
+  const up = { 'https://a.test/': html('A'), 'https://b.dawn.test/': html('B', '', '<link rel="canonical" href="https://b.test/">'), 'https://b.test/': html('B') }
+  const list = [P('a'), P('b', 'https://b.dawn.test/')], make = async (table, last, now) => { const r = await run(list, table); return [b.toMap(r, list, now, last), r] }
+  const [one] = await make(up, null, NOW)
+  const shut = { ...up, 'https://b.dawn.test/': { status: 403, body: 'no' } }
+  const [two, r2] = await make(shut, one, NOW + 864e5), [three] = await make(shut, two, NOW + 2 * 864e5)
+  for (const m of [two, three]) assert.deepEqual(m.sites.map(s => [s.slug, s.pages, s.read || 0]), [['a', 1, 0], ['b', 1, NOW]], 'the date is that of the real read')
+  assert.deepEqual(two.nodes.map(n => n.primary.file), ['https://a.test/', 'https://b.test/'])
+  assert.match(b.problems(two, r2.hosts).join(), /outside the allowlist/)
+  assert.deepEqual(b.problems(two, [...r2.hosts, ...b.keptHosts(two)], one), [])
+  const [four] = await make(up, three, NOW + 3 * 864e5)
+  assert.equal(four.sites[1].read, undefined)
+  const [gone] = await make({ 'https://a.test/': html('A') }, null, NOW)
+  assert.equal(gone.nodes.length, 1, 'nothing to keep without a last map')
+})

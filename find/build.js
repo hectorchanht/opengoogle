@@ -209,7 +209,7 @@ function webGraph(pages) {
 }
 
 /** Pages → the published map: nodes in the engine's shape, each with its authority (a) and edit date (m). */
-function toMap({ pages, sites }, products, now = Date.now()) {
+function toMap({ pages, sites }, products, now = Date.now(), last = null) {
   const bySlug = new Map(products.map(p => [p.slug, p]))
   const pr = og.pagerank(webGraph(pages), { seeds: pages.filter(p => p.home).map(p => p.url) })
   const nodes = pages.map(p => {
@@ -224,8 +224,18 @@ function toMap({ pages, sites }, products, now = Date.now()) {
       aliases, takeaway: clean([desc, zh, cut(p.text, BODY_CHARS)].join(' ')), primary: { file: p.url, line: 1 }, locations: [{ file: p.url, line: 1, tier }],
       md5: p.md5, a: +pr.authority[p.url].toFixed(5), m: p.lastmod || 0 }
   })
-  return { version: 1, builtAt: now, signature: md5(JSON.stringify(nodes)), sites: sites.map(s => ({ slug: s.slug, name: s.name, url: s.url, pages: s.pages, sitemap: s.sitemap })), bridge: {}, nodes }
+  // A site that gave no page at all (down, or refusing this reader) keeps what the last map had, with the date of that read.
+  const list = sites.map(s => {
+    const old = !s.pages && last && last.sites.find(o => o.slug === s.slug && o.pages)
+    if (!old) return { slug: s.slug, name: s.name, url: s.url, pages: s.pages, sitemap: s.sitemap }
+    nodes.push(...last.nodes.filter(n => n.site === s.slug))
+    return { ...old, read: old.read || last.builtAt }
+  })
+  nodes.sort((a, b) => (a.primary.file < b.primary.file ? -1 : 1))
+  return { version: 1, builtAt: now, signature: md5(JSON.stringify(nodes)), sites: list, bridge: {}, nodes }
 }
+/** Hosts of sites kept from the last map: they passed the allowlist when they were read. */
+const keptHosts = map => map.sites.filter(s => s.read).map(s => hostOf(s.url))
 
 /** What stops a map from being published. [] = publish. */
 function problems(map, hosts, last) {
@@ -246,7 +256,7 @@ function problems(map, hosts, last) {
 /** One node per line, so a daily commit stores only the pages that changed. */
 const write = map => { const { nodes, ...head } = map; return JSON.stringify(head).slice(0, -1) + ',"nodes":[\n' + nodes.map(n => JSON.stringify(n)).join(',\n') + '\n]}\n' }
 
-module.exports = { AGENT, norm, parseSitemap, parsePage, realDates, crawl, webGraph, toMap, problems, write }
+module.exports = { AGENT, norm, parseSitemap, parsePage, realDates, crawl, webGraph, toMap, keptHosts, problems, write }
 
 if (require.main === module) (async () => {
   const arg = (f, d) => { const i = process.argv.indexOf(f); return i > 0 ? process.argv[i + 1] : d }
@@ -254,15 +264,15 @@ if (require.main === module) (async () => {
   const r = /^https:/.test(from) ? await fetchPage(from) : { status: 200, body: fs.readFileSync(from, 'utf8') }
   if (r.status !== 200) throw new Error(from + ' answered ' + r.status)
   const { products } = JSON.parse(r.body)
-  const read = await crawl(products, { log: console.log }), map = toMap(read, products)
   const last = fs.existsSync(out) ? JSON.parse(fs.readFileSync(out, 'utf8')) : null
+  const read = await crawl(products, { log: console.log }), map = toMap(read, products, Date.now(), last)
   const without = read.sites.filter(s => !s.sitemap && !s.error).map(s => s.slug), down = read.sites.filter(s => !s.pages)
   console.log(`${map.nodes.length} pages from ${read.sites.length - down.length} sites; last map: ${last ? last.nodes.length : 'none'}`)
   console.log('not read: ' + JSON.stringify(read.skipped))
   console.log(`no sitemap (${without.length}): ${without.join(' ')}`)
-  const note = process.env.GITHUB_ACTIONS ? '::warning title=site not in the map::' : 'site not in the map: '
-  for (const s of down) console.log(note + s.slug + ' ' + (s.error || 'no page could be read'))
-  const bad = problems(map, read.hosts, last)
+  const note = process.env.GITHUB_ACTIONS ? '::warning title=site not read::' : 'site not read: '
+  for (const s of down) { const kept = map.sites.find(k => k.slug === s.slug).read; console.log(`${note}${s.slug}: ${s.error || 'no page could be read'}; ${kept ? 'kept as read on ' + new Date(kept).toISOString().slice(0, 10) : 'not in the map'}`) }
+  const bad = problems(map, [...read.hosts, ...keptHosts(map)], last)
   if (bad.length) { console.error((process.env.GITHUB_ACTIONS ? '::error title=map not published::' : 'map not published: ') + bad.slice(0, 10).join('; ')); process.exit(1) }
   fs.writeFileSync(out + '.tmp', write(map)); fs.renameSync(out + '.tmp', out)
   console.log('wrote ' + out)

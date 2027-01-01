@@ -10,9 +10,7 @@
     "find/build.js",
     "find/test.js",
     "find/package.json",
-    "find/package-lock.json",
-    "find/run-local.sh",
-    "find/launchd/install.sh"
+    "find/package-lock.json"
   ],
   "public": {},
   "offline": true

@@ -122,7 +122,7 @@
       sum.append(sig, el('span', 'ask', t().why)); d.append(sum)
       const how = /words/.test(r.matched.how) ? 'words' : /takeaway/.test(r.matched.how) ? 'text' : 'direct'
       d.append(el('p', '', t().how[how] + ' ' + t().sum(num(r.score)) + (n.m ? '' : ' ' + t().nodate)))
-      const src = el('p', 'src', t().read(day(map.builtAt)) + ' · ' + t().md5 + ' '); src.append(el('code', '', n.md5)); d.append(src)
+      const src = el('p', 'src', t().read(day((site && site.read) || map.builtAt)) + ' · ' + t().md5 + ' '); src.append(el('code', '', n.md5)); d.append(src)
       li.append(d)
       return li
     }

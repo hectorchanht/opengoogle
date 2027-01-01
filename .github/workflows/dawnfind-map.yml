@@ -1,22 +1,40 @@
-# DawnFind: is the published map fresh? find/run-local.sh builds it every day on Dawn's own machine, because
-# three Dawn zones answer 403 to GitHub's runners. Red = the live map is over 3 days old: that job has stopped.
-# Look at ~/Library/Logs/dawnfind-map.log there; the last good map stays live meanwhile.
+# DawnFind: read every public Dawn page once a day and publish the map (map.json on main; Pages deploys it).
+# No human step. Red at "build" or "tests" = nothing was published and the last good map stays. A site that refuses
+# this reader (realufo.org, moneyrate.lol and openmusic.lol answer 403 to GitHub's runners) keeps its last good
+# pages with their own date; red at the last step = such pages are over 14 days old: run find/build.js from
+# another network, or let the reader in.
 name: dawnfind-map
 on:
   schedule:
-    - cron: '23 9 * * *'
+    - cron: '23 3 * * *'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
+concurrency: dawnfind-map
 jobs:
-  fresh:
+  map:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
-      - name: The live map is at most 3 days old
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --prefix find --no-audit --no-fund
+      - name: Read the sites and build the map
+        run: node find/build.js
+      - name: The new map passes the same tests as the code
+        run: node test.js
+      - name: Publish
         run: |
-          curl -fsSL --retry 4 --retry-all-errors -o map.json https://opengoogle.dawnstudio.app/map.json
+          git config user.name "dawnfind-map"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add map.json
+          git commit -m "data(map): public Dawn pages read $(date -u +%F)"
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && exit 0; sleep 5; done
+          echo "::error title=map not published::the push to main was refused three times"; exit 1
+      - name: No site is older than 14 days
+        run: |
           node -e '
-            const m = JSON.parse(require("fs").readFileSync("map.json", "utf8")), days = (Date.now() - m.builtAt) / 864e5
-            console.log(m.nodes.length + " pages, read " + new Date(m.builtAt).toISOString())
-            if (!(days < 3)) { console.log("::error title=DawnFind map is old::" + days.toFixed(1) + " days; the daily job on the Dawn machine has stopped"); process.exit(1) }'
+            const old = require("./map.json").sites.filter(s => s.read && Date.now() - s.read > 14 * 864e5)
+            for (const s of old) console.log("::error title=old pages in DawnFind::" + s.slug + " was last read on " + new Date(s.read).toISOString().slice(0, 10))
+            process.exit(old.length ? 1 : 0)'
