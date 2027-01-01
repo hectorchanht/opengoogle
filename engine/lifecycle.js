@@ -18,6 +18,7 @@
 //    not an edit. The newest date the file itself states, up to that write, then stands in.
 //  - Rulings. A canon file that holds a line marked GOLD under Hector's name is never a demotion,
 //    whatever its score; it is listed as "held".
+//  - Text that says a job wrote it (a run stamp, a generated block) cites nothing: opengoogle.writtenText.
 //  - Mirror-tier files are copies of canon, so they are not graded, and a copy is no extra endorser.
 // The handpicks are never an input. handpickCheck() compares the result with them afterwards.
 //
@@ -30,7 +31,7 @@ const path = require('path')
 const os = require('os')
 const og = require('./opengoogle.js')
 
-const VERSION = 2 // 2 = mention edges, edit dates, rulings held
+const VERSION = 3 // 2 = mention edges, edit dates, rulings held; 3 = generated text cites nothing
 const STALE_DAYS = 30
 const MIN_FOLDERS = 2
 const DAY = 86400000
@@ -71,7 +72,7 @@ function grade(map, { now = Date.now(), root = map.root } = {}) {
   const tier = tiersOf(map)
   const files = Object.keys(tier).sort()
   const canon = files.filter(f => tier[f] === 'canon')
-  const graph = og.linkGraph(root, files, { mentions: true, copies: new Set(files.filter(f => tier[f] === 'mirror')) })
+  const graph = og.linkGraph(root, files, { mentions: true, written: true, copies: new Set(files.filter(f => tier[f] === 'mirror')) })
   const citedBy = new Map(files.map(f => [f, []]))
   let edges = 0, mentions = 0
   for (const [from, tos] of graph.out) for (const [to, w] of tos) { w === og.EDGE.mention ? mentions++ : edges++; if (tier[from] !== 'mirror') citedBy.get(to).push(from) }
@@ -110,7 +111,7 @@ function grade(map, { now = Date.now(), root = map.root } = {}) {
   for (const l of [promote, demote, watch, near, held]) l.sort(byScore)
   return {
     version: VERSION, dryRun: true, signature: map.signature, at: new Date(now).toISOString(),
-    counts: { files: N, edges, mentions, canon: canon.length, mirror: files.filter(f => tier[f] === 'mirror').length, vault: files.filter(f => tier[f] === 'vault').length,
+    counts: { files: N, edges, mentions, generated: graph.generated.length, canon: canon.length, mirror: files.filter(f => tier[f] === 'mirror').length, vault: files.filter(f => tier[f] === 'vault').length,
       canonCitedByCanon: cited.length, vaultCitedByCanon: promote.length + near.length },
     bar: { promote: r2(bar.promote), demote: r2(bar.demote), staleDays: STALE_DAYS, minFolders: MIN_FOLDERS },
     promote, demote, watch, near, held,
