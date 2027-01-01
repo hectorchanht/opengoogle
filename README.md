@@ -8,7 +8,7 @@ Dawn 的搜尋與排名引擎，以及建於其上的公開搜尋 **DawnFind**�
 
 ## DawnFind（Turn 2）
 - `find/build.js` — map builder：products.json → robots.txt 及 sitemap → 頁面 → `map.json`。host 採 allowlist（產品自身 host、其 redirect 目的地、首頁所列 canonical）；遵從 robots.txt 及 `noindex`；header、footer 及其他 template 連結不計票。任何檢查失敗，或頁數減少逾五分之一，即不寫入。`npm ci --prefix find && node find/build.js`。
-- `.github/workflows/dawnfind-map.yml` — 每日執行並 commit `map.json`；紅燈時保留上一張完好的 map。
+- `find/run-local.sh` — 每日於 Dawn 自家機器執行並 push `map.json`（三個 Dawn zone 對 GitHub runner 回 403）；失敗則保留上一張完好的 map。安裝：`find/launchd/install.sh`。live map 逾 3 日未更新，`.github/workflows/dawnfind-map.yml` 即轉紅。
 - `index.html`、`dawnfind.js` — 頁面：單一搜尋欄、`?q=`、每項結果附訊號及出處，每個網站最多先列兩項。頁面載入 `engine/rank.js` 及 `map.json`，本身從不計分。
 - `functions/api/miss.js` — 計算查無結果的字詞：字詞、日期、次數，存於 D1 table `miss`（binding `DB`）。不含 id 及時間，含數字或 `@` 的字詞一概不收。
 - 發佈 allowlist 為 `_routes.json`；新增網站檔案後執行 `dawn-publish.mjs sync .`。

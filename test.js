@@ -1220,6 +1220,26 @@ console.log(JSON.stringify(out))`)
   ok(ten.includes('realufo') && ten.includes('openlaw') && ten.filter(x => x === 'realufo').length <= 2, 'map.json: RealUFO and a small site share the first ten (' + ten + ')')
 }
 
+// --- (26) the daily map job, find/run-local.sh, against a local remote with a stand-in builder (no network) ---
+{
+  const cp = require('child_process'), os = require('os'), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'og-job-')), src = path.join(tmp, 'src'), bare = path.join(tmp, 'bare.git'), dir = path.join(tmp, 'clone')
+  const id = { GIT_AUTHOR_NAME: 'dev', GIT_AUTHOR_EMAIL: 'd@e.v', GIT_COMMITTER_NAME: 'dev', GIT_COMMITTER_EMAIL: 'd@e.v' }, git = (...a) => cp.execFileSync('git', a, { cwd: src, env: { ...process.env, ...id }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  const put = (f, t) => { fs.mkdirSync(path.dirname(path.join(src, f)), { recursive: true }); fs.writeFileSync(path.join(src, f), t) }
+  const push = m => { git('add', '-A'); git('commit', '-qm', m); git('push', '-q', bare, 'HEAD:main') }, head = () => cp.execFileSync('git', ['--git-dir', bare, 'log', '--format=%an|%s', 'main'], { encoding: 'utf8' }).trim().split('\n')
+  const job = () => cp.spawnSync('bash', [path.join(__dirname, 'find/run-local.sh')], { env: { ...process.env, DAWNFIND_RUNNER_DIR: dir, DAWNFIND_REMOTE: bare, DAWNFIND_GIT_EMAIL: 'j@o.b' }, encoding: 'utf8' })
+  fs.mkdirSync(src); git('init', '-q', '-b', 'main'); cp.execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare])
+  put('find/package.json', '{"name":"x","version":"1.0.0"}'); put('find/package-lock.json', '{"name":"x","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"x","version":"1.0.0"}}}')
+  put('map.json', 'old'); put('test.js', "if (require('fs').readFileSync('map.json', 'utf8') === 'bad') process.exit(1); console.log('1 passed')")
+  put('find/build.js', "process.exit(1)"); push('one')
+  const broken = job(); ok(broken.status !== 0 && head().length === 1, 'map job: a failed build pushes nothing and exits red')
+  put('find/build.js', "require('fs').writeFileSync('map.json', 'bad')"); push('two')
+  const red = job(); ok(red.status !== 0 && head().length === 2, 'map job: a map that fails the tests is not pushed')
+  put('find/build.js', "require('fs').writeFileSync('map.json', 'new')"); push('three')
+  const good = job(); ok(good.status === 0 && /^dawnfind-map\|data\(map\)/.test(head()[0]) && head().length === 4, 'map job: a good run pushes the map, and only once (' + (good.stderr || '').slice(-200) + ')')
+  const again = job(); ok(again.status === 0 && /already run today/.test(again.stdout) && head().length === 4, 'map job: a second start on the same day does nothing')
+  fs.rmSync(tmp, { recursive: true, force: true })
+}
+
 // --- (21) lifecycle dry run: promote/demote on top of the one scorer ---
 {
   const os = require('os'), cp = require('child_process')
