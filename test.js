@@ -9,6 +9,7 @@
 // (18) coverage burn 8: mixed-script titles (B14), long source lines (B15), takeaway word bounds (B16), analytics batching/fallbacks and two privacy holes (B17, B18).
 // (21) lifecycle dry run: promote/demote on the same scorer, second evidence, edit dates, held rulings, handpick check, log once per change.
 // (22) mention edges: file names in running text, ambiguous names, weights.
+// (24) kind and fixed bar: what a file says it is blocks a move; the bar changes only when a review is recorded.
 // (23) generated text: cites nothing, only where it says itself that a job wrote it.
 // (25) DawnFind: the page script, spreading over sites, what is kept of a search, the published map.
 // (24) dogfood review: words that stand apart in a rule, lookup by node id.
@@ -1284,6 +1285,25 @@ console.log(JSON.stringify(out))`)
   ok(gr.counts.generated === 1 && gn.citedBy.join() === 'law/F.md', 'lifecycle: a generated canon file endorses nothing (' + gn.citedBy + ')')
   put('canon/A.md', 'canon', '[[wide]] see named.md')
 
+  // (24) kind: the file's own first lines, and nothing else
+  const kinds = { '# X — Research Report': 'report', '# 甲 — 研究報告（v1）': 'report', '# X\n\n> 類型：研究報告': 'report', '# Night — wave state': 'state', '# 引擎 — 狀態檔 (每輪更新)': 'state',
+    '# Fill\n## This job — the fill': 'brief', '# Dossier\n## Dossier to produce (standard)': 'brief', '# RESTORE RUNBOOK — from zero': 'runbook', '# MAP.md — the one-page map of Dawn': 'map', '# Gap\n**What it is:** a standing sweep of x': 'method' }
+  const wrongKind = Object.entries(kinds).filter(([t, k]) => (lc.kindOf(t) || {}).kind !== k)
+  ok(!wrongKind.length, 'kind: a title, a type line or a job heading names the kind ' + JSON.stringify(wrongKind))
+  const noKind = ['# Reporting rules', '# Roadmap', '# Report writing law', '# States of matter', 'the report says so', '# X\n'.padEnd(40, '\n') + '> 類型：研究報告', ''].filter(t => lc.kindOf(t))
+  ok(!noKind.length, 'kind: a word inside another, in running text or far down names none ' + JSON.stringify(noKind))
+  // the same files as above, now saying what they are: the score is unchanged, the move is not made
+  const was = [tier['canon/C.md'], fs.readFileSync(path.join(root, 'canon/C.md'), 'utf8')]
+  put('notes/wide.md', 'vault', '# Wide — research report'); put('canon/C.md', 'canon', '# RUNBOOK\n' + was[1], 90)
+  const kr = lc.grade(mapOf(), { now: NOW }), kw = kr.near.find(x => x.file === 'notes/wide.md'), kc = kr.held.find(x => x.file === 'canon/C.md')
+  ok(!kr.promote.some(x => x.file === 'notes/wide.md') && kw.kind === 'report' && kw.score >= kr.bar.promote && /says it is a report/.test(kw.why), 'kind: a report is not promoted, however often it is cited')
+  ok(kr.demote.map(x => x.file).join() === 'law/F.md' && kc.kind === 'runbook', 'kind: a runbook is held, a file that names no kind still moves')
+  ok(lc.handpickCheck(mapOf(), kr).held === 1, 'kind: the handpick check still counts GOLD rulings only')
+  put('canon/C.md', 'canon', '# Work queue\n' + was[1], 90); put('notes/wide.md', 'vault', '# RUNBOOK')
+  const ks = lc.grade(mapOf(), { now: NOW })
+  ok(ks.demote.some(x => x.file === 'canon/C.md') && ks.promote.some(x => x.file === 'notes/wide.md'), 'kind: it only stops a move against the kind, it never makes one or stops the other way')
+  put('notes/wide.md', 'vault', 'x'); put('canon/C.md', 'canon', was[1], 90)
+
   // the CLI end to end: report + log, once per change, vault untouched
   const home = path.join(tmp, 'home'), navFile = path.join(tmp, 'nav.js'), mapFile = path.join(tmp, 'map.json')
   fs.writeFileSync(mapFile, JSON.stringify(mapOf())); fs.writeFileSync(navFile, 'module.exports = { read: () => JSON.parse(require("fs").readFileSync(' + JSON.stringify(mapFile) + ', "utf8")) }')
@@ -1297,6 +1317,28 @@ console.log(JSON.stringify(out))`)
   ok(lc.due(mapOf()) === false && lc.due({ ...mapOf(), signature: 's2' }) === true, 'lifecycle: due only when the canon changed')
   const lf = path.join(home, 'lifecycle-latest.json'), as = v => { fs.writeFileSync(lf, JSON.stringify({ signature: 's1', version: v })); return lc.due(mapOf()) }
   ok(as(lc.VERSION + 1) === false && as(lc.VERSION - 1) === true && as(undefined) === true, 'lifecycle: older rules are due, a newer report is not')
+  // (24) the bar: taken when a review is recorded, kept until the next
+  fs.unlinkSync(lf)
+  const nav = { read: mapOf }, later = d => NOW + d * DAY, bar = d => lc.run({ nav, now: later(d) }).report.bar
+  const free = bar(0), rev = (name, rows) => { const f = path.join(tmp, name); fs.writeFileSync(f, JSON.stringify(rows)); return f }
+  ok(free.review === null && free.promote === free.present, 'bar: before any review it is the present median')
+  const one = rev('r1.json', [{ file: 'a', move: 'promote', right: true }, { file: 'b', move: 'demote', right: false }, { file: 'c', move: 'control', right: true }])
+  const rec = lc.recordReview(one, { nav, now: later(0) })
+  ok(rec.tally.promote.right === 1 && rec.tally.demote.judged === 1 && rec.tally.demote.right === 0, 'review: right and wrong are counted per move')
+  ok(lc.due(mapOf()) === true, 'review: a recorded review makes the last report due')
+  const b0 = bar(0)
+  delete tier['canon/B.md']; delete tier['canon/E.md'] // two files leave the canon
+  const b1 = bar(1)
+  ok(b1.present !== b0.present && b1.promote === b0.promote && b1.demote === b0.demote && b1.review === rec.at, 'bar: files leave, the median moves, the bar does not ' + JSON.stringify([b0, b1]))
+  ok(lc.due(mapOf()) === false, 'review: once graded, nothing is due')
+  const fails = f => { try { f(); return '' } catch (e) { return e.message } }
+  ok(/already recorded/.test(fails(() => lc.recordReview(one, { nav, now: later(2) }))) && bar(2).promote === b0.promote, 'review: the same review twice is refused, the bar stays')
+  ok([[], [{ file: 'a', move: 'promote' }], [{ file: 'a', move: 'control', right: true }]].every((x, i) => /not a review/.test(fails(() => lc.recordReview(rev('bad' + i, x), { nav })))), 'review: no verdict, no move judged = not a review')
+  lc.recordReview(rev('r2.json', [{ file: 'a', move: 'promote', right: false }]), { nav, now: later(3) })
+  const b3 = bar(3)
+  ok(b3.promote === b1.present && b3.promote !== b0.promote, 'bar: the next review takes it anew')
+  fs.appendFileSync(path.join(home, 'lifecycle-reviews.jsonl'), '{"at":\n')
+  ok(/holds no review/.test(fails(() => bar(4))), 'bar: a broken review line stops the run, no other bar is guessed')
   if (keep === undefined) delete process.env.OPENGOOGLE_HOME; else process.env.OPENGOOGLE_HOME = keep
   fs.rmSync(tmp, { recursive: true, force: true })
 }

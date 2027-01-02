@@ -1,0 +1,14 @@
+{
+ "_doc": "What a Markdown file says it is, in its own first lines. Read top down: the first line that fits a rule gives the kind; no fit = no kind, never a guess from the folder or the score. standing: true = meant to stay in force, so few citations are no reason to demote it; false = written for one question, one job or one moment, so many citations are no reason to promote it. Readers: engine/lifecycle.js here and tools/md_grader.py in dawn-ai. Patterns are case-insensitive and must mean the same in JavaScript and Python: no \\w, \\b or named groups.",
+ "lines": 12,
+ "rules": [
+  { "kind": "report", "standing": false, "line": "^[>*\\s]*(類型|type|kind)[*\\s]*[:：][*\\s]*[^:：]*(報告|report)" },
+  { "kind": "report", "standing": false, "line": "^# (.*[^a-z0-9_-])?(report|報告)\\s*($|[—–·:：(（|])" },
+  { "kind": "brief", "standing": false, "line": "^# (.*[^a-z0-9_-])?brief\\s*($|[—–·:：(（|])" },
+  { "kind": "brief", "standing": false, "line": "^##+ ((the|this) job\\s*($|[—–·:：(（|])|.*[^a-z0-9_-]to (produce|deliver)\\s*($|[—–·:：(（|]))" },
+  { "kind": "state", "standing": false, "line": "^# (.*[^a-z0-9_-])?(state|queue|backlog|狀態檔)\\s*($|[—–·:：(（|])" },
+  { "kind": "runbook", "standing": true, "line": "^# (.*[^a-z0-9_-])?(runbook|playbook)\\s*($|[—–·:：(（|])" },
+  { "kind": "method", "standing": true, "line": "^[>*\\s]*what (it|this) is[*\\s]*[:：][*\\s]*(a|the) (standing|living) " },
+  { "kind": "map", "standing": true, "line": "^# (.*[^a-z0-9_-])?map(\\.md)?\\s*($|of |[—–·:：(（|])" }
+ ]
+}

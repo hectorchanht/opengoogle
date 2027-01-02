@@ -5,6 +5,7 @@
   ],
   "private": [
     "engine/cli.js",
+    "engine/kinds.json",
     "engine/lifecycle.js",
     "engine/opengoogle.js",
     "find/build.js",
